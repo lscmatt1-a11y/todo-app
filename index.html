@@ -291,13 +291,23 @@
       color: var(--urgent-ink);
       border: 1px solid var(--urgent-border);
       border-radius: 14px;
-      padding: 12px 14px;
+      padding: 11px 13px 11px 8px;
       text-align: left;
       display: flex;
-      flex-direction: column;
+      align-items: flex-start;
       gap: 6px;
     }
     .urgent-card.single { flex: 1 0 100%; }
+    .urgent-body {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      padding: 0;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
     .urgent-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .urgent-meta { font-family: var(--font-mono); font-size: 11px; color: var(--urgent-sub); }
     .urgent-badge {
@@ -1079,7 +1089,16 @@
   <script>
   (() => {
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let swRefreshing = false;
+      navigator.serviceWorker.register("./sw.js").then(reg => {
+        reg.update().catch(() => {});
+      }).catch(() => {});
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (!hadController || swRefreshing || state.syncing || state.modal || typing()) return;
+        swRefreshing = true;
+        window.location.reload();
+      });
     }
 
     const STORE = {
@@ -1149,6 +1168,19 @@
     const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
 
     let recognition = null;
+    let lastTouchAt = 0;
+    let deferredRenderTimer = null;
+    function safeBgRender() {
+      clearTimeout(deferredRenderTimer);
+      const elapsed = Date.now() - lastTouchAt;
+      if (elapsed < 550) {
+        deferredRenderTimer = setTimeout(() => render(), 560 - elapsed);
+      } else {
+        render();
+      }
+    }
+    document.addEventListener("touchstart", () => { lastTouchAt = Date.now(); }, { passive: true });
+    document.addEventListener("pointerdown", () => { lastTouchAt = Date.now(); }, { passive: true });
 
     let state = {
       tab: "focus",
@@ -1337,7 +1369,7 @@
       }
       state.syncing = true;
       state.again = false;
-      render();
+      if (!quiet) render(); else safeBgRender();
       let sent = [], failed = false;
       try {
         sent = state.queue.slice(0, 40).map(o => JSON.parse(JSON.stringify(o)));
@@ -1386,7 +1418,7 @@
         if (!quiet) showToast(`Not synced: ${state.syncErr}`, false);
       }
       state.syncing = false;
-      render();
+      if (!quiet) render(); else safeBgRender();
       if (!failed && (state.again || (sent.length && state.queue.length))) flushAndSync(quiet);
     }
 
@@ -1580,20 +1612,23 @@
     }
 
     function tickTask(id, deferSync = false) {
-      const t = state.tasks.find(x => x.id === id);
-      if (!t || CLOSED_RE.test(t.status)) return;
+      const normId = String(id || "").trim();
+      const t = state.tasks.find(x => x.id === normId || x.id.toUpperCase() === normId.toUpperCase());
+      if (!t || CLOSED_RE.test(t.status)) return false;
+      const realId = t.id;
       const snap = { ...t };
-      const op = addChange("tick", { id, title: t.task }, deferSync);
-      state.doneLog.push({ id, opId: op.opId, prevStatus: snap.status, task: snap });
-      if (state.pinnedIds.includes(id)) {
-        state.pinnedIds = state.pinnedIds.filter(x => x !== id);
+      const op = addChange("tick", { id: realId, title: t.task }, deferSync);
+      state.doneLog.push({ id: realId, opId: op.opId, prevStatus: snap.status, task: snap });
+      if (state.pinnedIds.includes(realId)) {
+        state.pinnedIds = state.pinnedIds.filter(x => x !== realId);
         savePrefsLocalAndRemote();
       }
-      if (state.detailId === id) { state.detailId = null; state.modal = null; }
+      if (state.detailId === realId) { state.detailId = null; state.modal = null; }
       if (!deferSync) {
         showToast(navigator.onLine ? "Marked done" : "Marked done, saved on phone", true);
         render();
       }
+      return true;
     }
 
     function undoLast() {
@@ -1611,17 +1646,26 @@
     }
 
     function updateTask(id, patch, label, deferSync = false) {
-      const t = state.tasks.find(x => x.id === id);
-      if (!t) return;
+      const normId = String(id || "").trim();
+      const t = state.tasks.find(x => x.id === normId || x.id.toUpperCase() === normId.toUpperCase());
+      if (!t) return false;
+      const realId = t.id;
+      if (patch.status !== undefined && /^done\b/i.test(String(patch.status).trim())) {
+        const rest = { ...patch };
+        delete rest.status;
+        if (Object.keys(rest).length) updateTask(realId, rest, label, true);
+        return tickTask(realId, deferSync);
+      }
       const base = {};
       if (patch.task !== undefined) base.task = t.task || "";
       if (patch.due !== undefined) base.due = t.due || "";
       if (patch.status !== undefined) base.status = t.status || "Not started";
-      addChange("update", { id, title: t.task, patch, base }, deferSync);
+      addChange("update", { id: realId, title: t.task, patch, base }, deferSync);
       if (!deferSync) {
         showToast(navigator.onLine ? label : `${label}, saved on phone`, false);
         render();
       }
+      return true;
     }
 
     function togglePin(id) {
@@ -1858,27 +1902,32 @@
       if (!chosen.length) { showToast("Select at least one change", false); return; }
       let count = 0;
       chosen.forEach(a => {
-        if (a.type === "quickAdd" && a.task) {
+        const tp = String(a.type || "").trim().toLowerCase();
+        const aid = String(a.id || "").trim();
+        if ((tp === "quickadd" || tp === "add") && a.task) {
           addChange("quickAdd", { task: a.task, due: a.due || "", area: a.area || "Personal", status: a.status || "Not started", notes: a.prependNote || "" }, true);
           count++;
-        } else if (a.type === "tick" && a.id) {
-          tickTask(a.id, true);
-          count++;
-        } else if (a.type === "update" && a.id) {
+        } else if (/^(tick|done|complete|completed|finish|close)$/.test(tp) && aid) {
+          if (a.prependNote) updateTask(aid, { prependNote: a.prependNote }, "Note", true);
+          if (tickTask(aid, true)) count++;
+        } else if (tp === "update" && aid) {
           const patch = {};
           if (a.task !== undefined && a.task !== "") patch.task = a.task;
           if (a.due !== undefined && a.due !== "") patch.due = a.due;
           if (a.status !== undefined && a.status !== "") patch.status = a.status;
           if (a.prependNote) patch.prependNote = a.prependNote;
-          if (Object.keys(patch).length) { updateTask(a.id, patch, "Updated", true); count++; }
-        } else if (a.type === "pin" && a.id) {
-          if (!state.pinnedIds.includes(a.id) && state.pinnedIds.length < 3) {
-            state.pinnedIds.push(a.id);
+          if (Object.keys(patch).length && updateTask(aid, patch, "Updated", true)) count++;
+        } else if (tp === "pin" && aid) {
+          const found = state.tasks.find(x => x.id === aid || x.id.toUpperCase() === aid.toUpperCase());
+          const pid = found ? found.id : aid;
+          if (found && !state.pinnedIds.includes(pid) && state.pinnedIds.length < 3) {
+            state.pinnedIds.push(pid);
             savePrefsLocalAndRemote();
             count++;
           }
         }
       });
+      if (!count) { showToast("Could not match task ID or already done", false); render(); return; }
       msg.applied = true;
       saveChat();
       if (isPaired()) flushAndSync(true);
@@ -1999,13 +2048,18 @@
           </div>
           <div class="urgent-rail">
             ${hardSoon.map(t => `
-              <button type="button" class="urgent-card ${hardSoon.length === 1 ? "single" : ""}" data-detail="${esc(t.id)}">
-                <div class="urgent-top">
-                  <span class="urgent-meta">${esc(showId(t.id))}${t.timeHint ? " · " + esc(t.timeHint) : ""}</span>
-                  <span class="urgent-badge">${esc(cdText(t))}</span>
-                </div>
-                <span class="urgent-title">${esc(t.title)}</span>
-              </button>
+              <div class="urgent-card ${hardSoon.length === 1 ? "single" : ""}">
+                <button type="button" class="ck-hit" data-tick="${esc(t.id)}" aria-label="Mark ${esc(t.id)} done">
+                  <span class="ck-circle hard"></span>
+                </button>
+                <button type="button" class="urgent-body" data-detail="${esc(t.id)}">
+                  <div class="urgent-top">
+                    <span class="urgent-meta">${esc(showId(t.id))}${t.timeHint ? " · " + esc(t.timeHint) : ""}</span>
+                    <span class="urgent-badge">${esc(cdText(t))}</span>
+                  </div>
+                  <span class="urgent-title">${esc(t.title)}</span>
+                </button>
+              </div>
             `).join("")}
           </div>
         ` : ""}
@@ -2267,7 +2321,7 @@
                       ` : `
                         <label class="act-item">
                           <input type="checkbox" data-act-chk="${esc(m.id)}" data-act-idx="${idx}" ${a.checked ? "checked" : ""} ${m.applied ? "disabled" : ""} />
-                          <span><span class="act-tag ${a.type === "tick" ? "done" : ""}">${esc(a.type === "quickAdd" ? "Add" : a.type === "tick" ? "Done" : a.type)}</span>${esc(a.label || a.task || a.id)}</span>
+                          <span><span class="act-tag ${/^(tick|done|complete|completed|finish|close)$/i.test(String(a.type || "")) ? "done" : ""}">${esc(a.type === "quickAdd" ? "Add" : /^(tick|done|complete|completed|finish|close)$/i.test(String(a.type || "")) ? "Done" : a.type)}</span>${esc(a.label || a.task || a.id)}</span>
                         </label>
                       `).join("")}
                       ${editActs.length ? (m.applied
@@ -2412,7 +2466,7 @@
                 <div>
                   <span class="lbl-sm">Status</span>
                   <div class="pill-wrap">
-                    ${["Not started", "In progress", "Draft ready", "Check", "Waiting", "Cancelled"].map(st => `<button type="button" class="act-pill ${t.status.toLowerCase().startsWith(st.toLowerCase()) ? "on" : ""}" data-setst="${esc(st)}" data-id="${esc(t.id)}">${st}</button>`).join("")}
+                    ${["Not started", "In progress", "Draft ready", "Check", "Waiting", "Done", "Cancelled"].map(st => `<button type="button" class="act-pill ${t.status.toLowerCase().startsWith(st.toLowerCase()) ? "on" : ""}" data-setst="${esc(st)}" data-id="${esc(t.id)}">${st}</button>`).join("")}
                   </div>
                 </div>
 
@@ -2590,21 +2644,23 @@
                   <div class="card" style="padding:12px 14px;display:flex;align-items:center;justify-content:space-between">
                     <div>
                       <strong style="font-size:15px;color:var(--ink)">${todayDone} of ${todayTotal} finished today</strong>
-                      <div style="font-size:12.5px;color:var(--mute)">Tick anything done, then roll the rest forward.</div>
+                      <div style="font-size:12.5px;color:var(--mute)">Tap circle on left if done, or choose which open tasks to roll forward.</div>
                     </div>
                   </div>
                   ${todayLeft.length ? `
                     <ul class="card rows">
-                      ${todayLeft.map(t => `
-                        <li class="trow" style="padding:10px 12px 10px 6px">
-                          <button type="button" class="ck-hit" data-tick="${esc(t.id)}"><span class="ck-circle ${t.isHard ? "hard" : ""}"></span></button>
-                          <div class="trow-body">
+                      ${todayLeft.map(t => {
+                        const rollOn = state.rollSelected[t.id] !== false;
+                        return `
+                        <li class="trow" style="padding:10px 12px 10px 6px;align-items:center">
+                          <button type="button" class="ck-hit" data-tick="${esc(t.id)}" aria-label="Mark ${esc(t.id)} done"><span class="ck-circle ${t.isHard ? "hard" : ""}"></span></button>
+                          <button type="button" class="trow-body" data-detail="${esc(t.id)}">
                             <span class="trow-title">${t.isHard ? `<span class="hd-tag">Hard</span>` : ""}${esc(t.title)}</span>
                             <span class="trow-sub"><span>${esc(t.areaBase)}</span></span>
-                          </div>
-                          <input type="checkbox" data-roll-chk="${esc(t.id)}" ${state.rollSelected[t.id] !== false ? "checked" : ""} style="width:19px;height:19px;margin-top:6px;accent-color:var(--syn-cobalt)" />
+                          </button>
+                          <button type="button" class="act-pill ${rollOn ? "on" : ""}" style="padding:5px 9px;font-size:11.5px;flex:none" data-roll-toggle="${esc(t.id)}">${rollOn ? "Roll ↻" : "Keep"}</button>
                         </li>
-                      `).join("")}
+                      `;}).join("")}
                     </ul>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
                       <button type="button" class="primary-btn" data-roll-to="tomorrow">Roll ${rollIds.length} to Tomorrow</button>
@@ -2902,8 +2958,20 @@
       const qaTime = e.target.closest("[data-qa-time]");
       if (qaTime) { state.qaTime = qaTime.dataset.qaTime; render(); return; }
 
+      const rt = e.target.closest("[data-roll-toggle]");
+      if (rt) {
+        const id = rt.dataset.rollToggle;
+        state.rollSelected[id] = state.rollSelected[id] === false;
+        render();
+        return;
+      }
+
       const st = e.target.closest("[data-setst]");
-      if (st) { updateTask(st.dataset.id, { status: st.dataset.setst }, `${st.dataset.id} set to ${st.dataset.setst}`); return; }
+      if (st) {
+        if (st.dataset.setst === "Done") tickTask(st.dataset.id);
+        else updateTask(st.dataset.id, { status: st.dataset.setst }, `${st.dataset.id} set to ${st.dataset.setst}`);
+        return;
+      }
 
       const mv = e.target.closest("[data-move]");
       if (mv) {
