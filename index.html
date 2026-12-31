@@ -1105,6 +1105,7 @@
       AUTH: "todo_app_auth_v1",
       CACHE: "todo_app_cache_v3",
       PREFS: "todo_app_prefs_v2",
+      CONTACTS: "todo_app_contacts_v1",
       QUEUE: "todo_app_queue_v2",
       PROBLEMS: "todo_app_problems_v1",
       CHAT: "todo_app_chat_v1"
@@ -1185,6 +1186,8 @@
     let state = {
       tab: "focus",
       auth: lsGet(STORE.AUTH, { apiUrl: "", apiToken: "" }),
+      contacts: lsGet(STORE.CONTACTS, {}),
+      serverVersion: 5,
       queue: lsGet(STORE.QUEUE, []),
       problems: lsGet(STORE.PROBLEMS, []),
       chat: lsGet(STORE.CHAT, []),
@@ -1239,7 +1242,9 @@
       aiFocusTaskId: "",
       recording: false,
       // Claude handoff modal state
-      claudeDraft: { task: "", context: "", taskId: "" }
+      claudeDraft: { task: "", context: "", taskId: "" },
+      // Direct WhatsApp message modal state
+      waDraft: { person: "", candidates: [], phone: "", text: "", taskId: "" }
     };
 
     const isPaired = () => Boolean(state.auth && state.auth.apiUrl && state.auth.apiToken);
@@ -1254,8 +1259,10 @@
 
     function saveCache() {
       lsSet(STORE.CACHE, {
+        serverVersion: state.serverVersion,
         tasks: state.base,
         people: state.people,
+        contacts: state.contacts,
         doneToday: state.doneToday,
         aiEnabled: state.aiEnabled,
         aiProvider: state.aiProvider,
@@ -1292,7 +1299,7 @@
         });
         return;
       }
-      if (op.action === "handToClaude" || op.action === "savePrefs") return;
+      if (op.action === "handToClaude" || op.action === "savePrefs" || op.action === "saveContact") return;
       const t = tasks.find(x => x.id === p.id);
       if (op.action === "undo") {
         if (t) t.status = p.prevStatus;
@@ -1381,7 +1388,7 @@
           if (!op) return;
           state.queue = state.queue.filter(o => o.opId !== r.opId);
           if (r.ok) {
-            if (op.action !== "savePrefs") synced++;
+            if (op.action !== "savePrefs" && op.action !== "saveContact") synced++;
             if (op.action === "quickAdd" && r.id) swapId("new-" + op.opId, r.id);
           } else {
             bad++;
@@ -1390,8 +1397,18 @@
         });
         saveQueue();
         const d = res.data;
+        if (d.version) state.serverVersion = Number(d.version) || 5;
         state.base = d.tasks;
         state.people = d.people || [];
+        if (d.contacts && typeof d.contacts === "object") {
+          state.contacts = Object.assign({}, d.contacts, state.contacts);
+          // Remote saved numbers win when non-empty and no pending saveContact op for that name
+          Object.keys(d.contacts).forEach(k => {
+            const pending = state.queue.some(o => o.action === "saveContact" && o.payload && o.payload.name === k);
+            if (!pending && d.contacts[k]) state.contacts[k] = d.contacts[k];
+          });
+          lsSet(STORE.CONTACTS, state.contacts);
+        }
         state.doneToday = d.doneToday || 0;
         state.aiEnabled = Boolean(d.aiEnabled);
         state.aiProvider = d.aiProvider || "";
@@ -1439,6 +1456,7 @@
       const name = p.title || (t ? t.task : p.id);
       if (op.action === "quickAdd") return `Add "${p.task}"${p.due ? ", due " + p.due : ""}`;
       if (op.action === "handToClaude") return `Hand to Claude: ${p.task}`;
+      if (op.action === "saveContact") return `Save WhatsApp number for ${p.name}`;
       if (op.action === "tick") return `Mark done: ${name}`;
       if (op.action === "undo") return `Undo done: ${name}`;
       if (patch.task !== undefined) return `Rename "${name}"`;
@@ -1502,7 +1520,8 @@
     function detectPeople(t) {
       const hay = `${t.status} ${t.title} ${t.notes}`;
       const hits = [];
-      (state.people || []).forEach(p => {
+      const known = new Set([...(state.people || []), ...Object.keys(state.contacts || {})].filter(p => p && !/^friday$/i.test(p)));
+      known.forEach(p => {
         const re = new RegExp(`\\b${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")}\\b`, "i");
         if (re.test(hay)) hits.push(p);
       });
@@ -1516,21 +1535,107 @@
       return hits;
     }
 
+    function cleanPhone(raw) {
+      const d = String(raw || "").replace(/\D+/g, "");
+      if (!d) return "";
+      if (d.length === 8) return "852" + d;
+      if (d.length >= 9 && d.length <= 15) return d;
+      return "";
+    }
+
+    function resolvePhone(person, task) {
+      const map = state.contacts || {};
+      const name = String(person || "").trim();
+      if (name) {
+        if (map[name]) return cleanPhone(map[name]);
+        const low = name.toLowerCase();
+        const exactKey = Object.keys(map).find(k => k.toLowerCase() === low);
+        if (exactKey && map[exactKey]) return cleanPhone(map[exactKey]);
+        const first = low.split(/\s+/)[0];
+        if (first.length >= 3) {
+          const prefixHits = Object.keys(map).filter(k => k.toLowerCase() === first || k.toLowerCase().split(/\s+/)[0] === first);
+          if (prefixHits.length === 1 && map[prefixHits[0]]) return cleanPhone(map[prefixHits[0]]);
+        }
+      }
+      if (task) {
+        const hay = `${task.title || ""} ${task.notes || ""}`;
+        const m = hay.match(/\+(?:852|86|1|44|41|61|65|81|82|886|853)[\s\-0-9]{7,15}/);
+        if (m) {
+          const d = cleanPhone(m[0]);
+          if (d) return d;
+        }
+      }
+      return "";
+    }
+
+    function saveContactPhone(name, rawPhone) {
+      const cleanName = String(name || "").trim();
+      const digits = cleanPhone(rawPhone);
+      if (!cleanName) return "";
+      if (digits) state.contacts[cleanName] = digits;
+      else delete state.contacts[cleanName];
+      lsSet(STORE.CONTACTS, state.contacts);
+      if (digits && !/^friday$/i.test(cleanName) && !state.people.some(p => p.toLowerCase() === cleanName.toLowerCase())) {
+        state.people.push(cleanName);
+      }
+      if (isPaired() && state.serverVersion >= 8) {
+        if (!state.syncing) {
+          state.queue = state.queue.filter(o => !(o.action === "saveContact" && o.payload && o.payload.name === cleanName));
+        }
+        addChange("saveContact", { name: cleanName, phone: digits });
+      }
+      return digits;
+    }
+
     function buildWhatsAppNudge(t, explicitPerson) {
       const who = explicitPerson || detectPeople(t)[0] || "";
+      const first = who ? who.split(/\s+/)[0] : "";
       const topic = t.title.replace(/\.+$/, "").slice(0, 100);
       const dueBit = t.days != null && t.days <= 2 && t.days >= 0 ? ` (hoping to wrap by ${relDate(t)})` : "";
-      return `${who ? `Hey ${who}, quick check-in on ` : "Quick check-in on "}${topic}${dueBit}\nAny update from your side?`;
+      return `${first ? `Hey ${first}, quick check-in on ` : "Quick check-in on "}${topic}${dueBit}\nAny update from your side?`;
     }
 
     function buildMultiWhatsAppNudge(person, list) {
+      const first = person ? person.split(/\s+/)[0] : "";
       const lines = list.slice(0, 5).map(t => `- ${t.title.replace(/\.+$/, "").slice(0, 90)}`);
-      return `Hey ${person}, quick check-in on ${list.length === 1 ? "this" : "a few things"}:\n${lines.join("\n")}\nAny updates from your side?`;
+      return `Hey ${first || person}, quick check-in on ${list.length === 1 ? "this" : "a few things"}:\n${lines.join("\n")}\nAny updates from your side?`;
     }
 
-    function openWhatsApp(text) {
-      const url = "https://wa.me/?text=" + encodeURIComponent(text);
+    function buildFridayPrompt(t, extraText) {
+      if (t) {
+        return `Hey Friday, on ${t.id} (${t.title}${t.due ? ", due " + t.due : ""}): ${extraText || "can you check on this or pass an update to Claude?"}`;
+      }
+      return extraText ? `Hey Friday, ${extraText}` : "Hey Friday, quick update on my to-dos: ";
+    }
+
+    function openWhatsApp(text, phoneDigits) {
+      const digits = cleanPhone(phoneDigits);
+      const base = digits ? `https://wa.me/${digits}` : "https://wa.me/";
+      const url = base + "?text=" + encodeURIComponent(text || "");
       window.open(url, "_blank", "noopener,noreferrer");
+    }
+
+    function messageOnWhatsApp(opts = {}) {
+      const t = opts.task || null;
+      const people = opts.candidates || (opts.person ? [opts.person] : (t ? detectPeople(t) : []));
+      const person = opts.person || (people.length === 1 ? people[0] : (people[0] || ""));
+      const text = opts.text != null ? opts.text : (t ? buildWhatsAppNudge(t, person) : "");
+      if (person && (opts.person || people.length <= 1)) {
+        const digits = resolvePhone(person, t);
+        if (digits) {
+          openWhatsApp(text, digits);
+          return;
+        }
+      }
+      state.waDraft = {
+        person,
+        candidates: people,
+        phone: person ? resolvePhone(person, t) : "",
+        text,
+        taskId: t ? t.id : ""
+      };
+      state.modal = "whatsapp";
+      render();
     }
 
     function copyText(txt, label) {
@@ -1711,7 +1816,7 @@
             </span>
           </button>
           <div class="row-end">
-            ${opts.showWa ? `<button type="button" class="mini-icon-btn wa" data-wa-task="${esc(t.id)}" data-wa-person="${esc(waPerson)}" aria-label="WhatsApp chase">${ICONS.wa}</button>` : ""}
+            ${opts.showWa ? `<button type="button" class="mini-icon-btn wa" data-wa-task="${esc(t.id)}" data-wa-person="${esc(waPerson)}" aria-label="Message ${esc(waPerson || "on WhatsApp")}">${ICONS.wa}</button>` : ""}
             <button type="button" class="mini-icon-btn ${pin ? "pinned" : ""}" data-pin="${esc(t.id)}" aria-label="Pin to Top 3">${pin ? ICONS.starFill : ICONS.star}</button>
           </div>
         </li>
@@ -1757,7 +1862,7 @@
           reply: `You have ${openAll.filter(t => t.isWaiting).length} tasks marked Waiting. Tap below to open WhatsApp directly:`,
           actions: waiting.slice(0, 4).map(t => {
             const p = detectPeople(t)[0] || "";
-            return { type: "whatsapp", id: t.id, person: p, label: `Chase ${p || t.id}: ${t.title.slice(0, 55)}`, whatsappText: buildWhatsAppNudge(t, p) };
+            return { type: "whatsapp", id: t.id, person: p, label: `Message ${p || t.id}: ${t.title.slice(0, 55)}`, whatsappText: buildWhatsAppNudge(t, p) };
           }),
           suggestClaude: false,
           claudePrompt: ""
@@ -2104,7 +2209,7 @@
           <button type="button" class="calm-pill" data-tab="people">
             <div>
               <strong>${waitCount} waiting</strong>
-              <span>Chase by person</span>
+              <span>Message by person</span>
             </div>
             <span style="color:var(--accent)">${ICONS.people}</span>
           </button>
@@ -2237,7 +2342,7 @@
                   <span>${esc(name)}</span>
                   <span class="grp-count">${list.length}</span>
                 </div>
-                <button type="button" class="wa-btn" data-wa-person-all="${esc(name)}">${ICONS.wa}<span>Chase${list.length > 1 ? " all" : ""}</span></button>
+                <button type="button" class="wa-btn" data-wa-person-all="${esc(name)}">${ICONS.wa}<span>Message${list.length > 1 ? " all" : ""}</span></button>
               </div>
               <ul class="rows">
                 ${list.map(t => renderTaskRow(t, { showWa: true, person: name })).join("")}
@@ -2281,6 +2386,7 @@
             <div class="title-row"><h1 class="disp">AI Chat</h1></div>
           </div>
           <div class="topbar-actions">
+            <button type="button" class="pill-btn" data-act="text-friday">${ICONS.wa}<span>Friday</span></button>
             <button type="button" class="pill-btn" data-act="open-claude-hand">${ICONS.hand}<span>Claude</span></button>
             <button type="button" class="pill-btn icon-only ${state.syncing ? "spinning" : ""}" data-act="sync" ${state.syncing ? "disabled" : ""} aria-label="Refresh">${ICONS.sync}</button>
             ${state.chat.length ? `<button type="button" class="pill-btn" data-act="clear-chat">Clear</button>` : ""}
@@ -2316,7 +2422,7 @@
                       ${acts.map((a, idx) => a.type === "whatsapp" ? `
                         <div class="act-item" style="justify-content:space-between;align-items:center">
                           <div><span class="act-tag wa">WhatsApp</span>${esc(a.label || a.person || "Follow up")}</div>
-                          <button type="button" class="wa-btn" data-wa-raw="${esc(a.whatsappText || "")}">${ICONS.wa}<span>Open</span></button>
+                          <button type="button" class="wa-btn" data-wa-raw="${esc(a.whatsappText || "")}" data-wa-person="${esc(a.person || "")}" data-wa-id="${esc(a.id || "")}">${ICONS.wa}<span>Message</span></button>
                         </div>
                       ` : `
                         <label class="act-item">
@@ -2333,6 +2439,7 @@
                   ${m.role === "assistant" ? `
                     <div class="msg-foot">
                       <button type="button" class="claude-chip" data-hand-msg="${esc(m.id)}">${ICONS.hand}<span>${m.suggestClaude ? "Recommended: Hand to Claude" : "Hand to Claude"}</span></button>
+                      <button type="button" class="wa-btn" data-friday-msg="${esc(m.id)}">${ICONS.wa}<span>Text Friday</span></button>
                     </div>
                   ` : ""}
                 </div>
@@ -2396,6 +2503,8 @@
         if (!raw) { state.modal = null; root.innerHTML = ""; return; }
         const t = decorate(raw);
         const pin = state.pinnedIds.includes(t.id);
+        const taskPeople = detectPeople(t);
+        const waLabel = taskPeople.length === 1 ? `Msg ${taskPeople[0].split(/\s+/)[0]}` : "Message";
         const rowUrl = t.row && state.sheetUrl ? `${state.sheetUrl}#gid=0&range=A${t.row}` : "";
         const noteEntries = t.notes ? t.notes.split(/\s*\|\s*/).map(s => s.trim()).filter(Boolean) : [];
         const shownNotes = state.detailAllNotes ? noteEntries : noteEntries.slice(0, 3);
@@ -2433,7 +2542,7 @@
                 <div class="qa-grid-4">
                   <button type="button" class="qa-tile done" data-tick="${esc(t.id)}">${ICONS.check}<span>Done</span></button>
                   <button type="button" class="qa-tile ${pin ? "pin" : ""}" data-pin="${esc(t.id)}">${pin ? ICONS.starFill : ICONS.star}<span>${pin ? "Pinned" : "Top 3"}</span></button>
-                  <button type="button" class="qa-tile wa" data-wa-task="${esc(t.id)}">${ICONS.wa}<span>WhatsApp</span></button>
+                  <button type="button" class="qa-tile wa" data-wa-task="${esc(t.id)}">${ICONS.wa}<span>${esc(waLabel)}</span></button>
                   <button type="button" class="qa-tile" data-ask-ai="${esc(t.id)}">${ICONS.ai}<span>Ask AI</span></button>
                 </div>
 
@@ -2470,9 +2579,10 @@
                   </div>
                 </div>
 
-                <div style="display:flex;gap:8px">
-                  <button type="button" class="ghost-btn" style="flex:1" data-copy-wa="${esc(t.id)}">Copy WhatsApp text</button>
-                  <button type="button" class="ghost-btn" style="flex:1" data-hand-task="${esc(t.id)}">Hand to Claude</button>
+                <div style="display:flex;gap:7px;flex-wrap:wrap">
+                  <button type="button" class="ghost-btn" style="flex:1;min-width:110px" data-friday-task="${esc(t.id)}">Text Friday</button>
+                  <button type="button" class="ghost-btn" style="flex:1;min-width:110px" data-hand-task="${esc(t.id)}">Hand to Claude</button>
+                  <button type="button" class="ghost-btn" style="flex:1;min-width:110px" data-copy-wa="${esc(t.id)}">Copy draft</button>
                 </div>
               </div>
             </div>
@@ -2706,7 +2816,7 @@
                     <button type="button" class="sweep-act cancel" data-sw="cancel" data-id="${esc(cur.id)}">Cancel</button>
                     <button type="button" class="sweep-act" data-sw="skip" data-id="${esc(cur.id)}">Skip</button>
                   </div>
-                  <button type="button" class="ghost-btn" data-wa-task="${esc(cur.id)}">Open WhatsApp chase</button>
+                  <button type="button" class="ghost-btn" data-wa-task="${esc(cur.id)}">Message on WhatsApp</button>
                 ` : `<div style="text-align:center;color:var(--green-ink);font-weight:700;padding:16px">Zero overdue items left!</div>`}
               </div>
             </div>
@@ -2790,11 +2900,141 @@
                   </div>
                 </div>
 
+                <button type="button" class="ghost-btn" data-act="open-contacts">WhatsApp numbers (${Object.keys(state.contacts || {}).length} saved)</button>
                 <button type="button" class="ghost-btn" data-act="open-pair">Device connection & key</button>
               </div>
             </div>
           </div>
         `;
+        return;
+      }
+
+      // 6b. Direct WhatsApp Message Sheet (pick person / save missing phone once / edit draft)
+      if (state.modal === "whatsapp") {
+        const d = state.waDraft;
+        const rawTask = d.taskId ? state.tasks.find(x => x.id === d.taskId) : null;
+        const decTask = rawTask ? decorate(rawTask) : null;
+        const knownDigits = d.person ? resolvePhone(d.person, decTask) : "";
+        const quickPeople = d.candidates && d.candidates.length
+          ? d.candidates
+          : ["Friday", ...Object.keys(state.contacts || {}).slice(0, 10)];
+
+        root.innerHTML = `
+          <div class="sheet-bg" data-act="close-modal">
+            <div class="sheet-box">
+              <div class="sheet-handle"></div>
+              <div class="sheet-hdr">
+                <strong class="disp" style="font-size:18px">${d.person ? `Message ${esc(d.person)}` : "Message on WhatsApp"}</strong>
+                <button type="button" class="mini-icon-btn" data-act="close-modal">${ICONS.close}</button>
+              </div>
+              <form id="waDirectForm" class="sheet-body">
+                ${quickPeople.length > 1 || !d.person ? `
+                  <div>
+                    <span class="lbl-sm">Recipient</span>
+                    <div class="pill-wrap">
+                      ${quickPeople.map(p => `<button type="button" class="act-pill ${d.person === p ? "on" : ""}" data-wa-pick="${esc(p)}">${esc(p)}${resolvePhone(p, decTask) ? " ✓" : ""}</button>`).join("")}
+                    </div>
+                  </div>
+                ` : ""}
+
+                ${!d.person ? `
+                  <div class="field">
+                    <label class="lbl-sm" for="waNameIn">Person's name</label>
+                    <input id="waNameIn" placeholder="e.g. Yolanda, Patrick, Friday" value="${esc(d.person)}" />
+                  </div>
+                ` : ""}
+
+                ${!knownDigits ? `
+                  <div class="field">
+                    <label class="lbl-sm" for="waPhoneIn">${d.person ? `${esc(d.person)}'s WhatsApp number (saved once for future 1-tap opens)` : "WhatsApp number (with country code or 8-digit HK mobile)"}</label>
+                    <input id="waPhoneIn" type="tel" inputmode="tel" placeholder="e.g. 9123 4567 or +852 9123 4567" value="${esc(d.phone)}" />
+                  </div>
+                ` : `
+                  <div style="font-size:12.5px;color:var(--green-ink);font-weight:600;display:flex;align-items:center;justify-content:space-between">
+                    <span>Direct chat ready (+${esc(knownDigits)})</span>
+                    <button type="button" class="sec-link" data-act="edit-wa-num">Change number</button>
+                  </div>
+                `}
+
+                <div class="field">
+                  <label class="lbl-sm" for="waTextIn">Draft (lands in their WhatsApp chat box ready to edit/send)</label>
+                  <textarea id="waTextIn" rows="4">${esc(d.text)}</textarea>
+                </div>
+
+                <button type="submit" class="primary-btn" style="background:var(--syn-green);color:#fff">${knownDigits ? `Open ${esc(d.person)}'s chat ↗` : `Save number & open chat ↗`}</button>
+                <button type="button" class="ghost-btn" data-act="wa-fallback-picker">Choose a group or contact in WhatsApp ↗</button>
+              </form>
+            </div>
+          </div>
+        `;
+        const ti = document.getElementById("waTextIn");
+        if (ti) ti.addEventListener("input", e => { state.waDraft.text = e.target.value; });
+        const ni = document.getElementById("waNameIn");
+        if (ni) ni.addEventListener("input", e => { state.waDraft.person = e.target.value.trim(); });
+        const pi = document.getElementById("waPhoneIn");
+        if (pi) pi.addEventListener("input", e => { state.waDraft.phone = e.target.value; });
+        const wf = document.getElementById("waDirectForm");
+        if (wf) wf.addEventListener("submit", e => {
+          e.preventDefault();
+          const person = (ni ? ni.value.trim() : state.waDraft.person).trim();
+          const text = ti ? ti.value : state.waDraft.text;
+          let digits = knownDigits;
+          if (!digits) {
+            const rawPhone = pi ? pi.value.trim() : state.waDraft.phone;
+            digits = cleanPhone(rawPhone);
+            if (!digits) { showToast("Enter a valid phone number (or tap Choose in WhatsApp)", false); return; }
+            if (person) saveContactPhone(person, digits);
+          }
+          state.modal = null;
+          render();
+          openWhatsApp(text, digits);
+        });
+        return;
+      }
+
+      // 6c. Saved WhatsApp Contacts Manager Sheet
+      if (state.modal === "contacts") {
+        const entries = Object.entries(state.contacts || {}).sort((a, b) => a[0].localeCompare(b[0]));
+        root.innerHTML = `
+          <div class="sheet-bg" data-act="close-modal">
+            <div class="sheet-box">
+              <div class="sheet-handle"></div>
+              <div class="sheet-hdr">
+                <strong class="disp" style="font-size:18px">WhatsApp Numbers</strong>
+                <button type="button" class="mini-icon-btn" data-act="close-modal">${ICONS.close}</button>
+              </div>
+              <div class="sheet-body">
+                <p style="margin:0;font-size:12.5px;color:var(--mute)">Numbers stay private on your phone and Apps Script (never on GitHub). Add <strong>Friday</strong> or any contact so 1 tap opens their direct chat.</p>
+                <form id="addContactForm" style="display:grid;grid-template-columns:1fr 1.1fr auto;gap:6px;align-items:center">
+                  <input id="ctNameIn" required placeholder="Name (e.g. Friday)" style="border:1px solid var(--card-border);background:var(--track-bg);border-radius:10px;padding:8px 10px;font-size:14px;outline:none" />
+                  <input id="ctPhoneIn" required type="tel" inputmode="tel" placeholder="+852 9123 4567" style="border:1px solid var(--card-border);background:var(--track-bg);border-radius:10px;padding:8px 10px;font-size:14px;outline:none" />
+                  <button type="submit" class="act-pill on" style="padding:8px 12px">Save</button>
+                </form>
+                <ul class="card rows" style="max-height:46vh;overflow-y:auto">
+                  ${entries.map(([name, num]) => `
+                    <li class="trow" style="padding:9px 12px;align-items:center;justify-content:space-between">
+                      <div>
+                        <strong style="font-size:14px;color:var(--ink)">${esc(name)}</strong>
+                        <span class="mono" style="font-size:12px;color:var(--mute);margin-left:8px">+${esc(num)}</span>
+                      </div>
+                      <button type="button" class="wa-btn" data-wa-contact="${esc(name)}">${ICONS.wa}<span>Chat</span></button>
+                    </li>
+                  `).join("") || `<li style="padding:16px;text-align:center;color:var(--mute)">Sync once to load team numbers, or add one above.</li>`}
+                </ul>
+              </div>
+            </div>
+          </div>
+        `;
+        const cf = document.getElementById("addContactForm");
+        if (cf) cf.addEventListener("submit", e => {
+          e.preventDefault();
+          const nm = document.getElementById("ctNameIn").value.trim();
+          const ph = document.getElementById("ctPhoneIn").value.trim();
+          const d = saveContactPhone(nm, ph);
+          if (!d) { showToast("Enter an 8-digit HK number or full country code", false); return; }
+          showToast(`Saved ${nm}`, false);
+          renderModal(openAll, decAll);
+        });
         return;
       }
 
@@ -2983,7 +3223,11 @@
       const waT = e.target.closest("[data-wa-task]");
       if (waT) {
         const raw = state.tasks.find(x => x.id === waT.dataset.waTask);
-        if (raw) openWhatsApp(buildWhatsAppNudge(decorate(raw), waT.dataset.waPerson || ""));
+        if (raw) {
+          const t = decorate(raw);
+          const explicit = waT.dataset.waPerson || "";
+          messageOnWhatsApp({ person: explicit, task: t });
+        }
         return;
       }
 
@@ -2992,12 +3236,55 @@
         const name = waAll.dataset.waPersonAll;
         const openAll = state.tasks.map(decorate).filter(t => !t.isDone && (state.peopleMode === "all" || t.isWaiting));
         const list = openAll.filter(t => detectPeople(t).includes(name));
-        if (list.length) openWhatsApp(buildMultiWhatsAppNudge(name, list));
+        if (list.length) messageOnWhatsApp({ person: name, task: list[0], text: buildMultiWhatsAppNudge(name, list) });
         return;
       }
 
       const waRaw = e.target.closest("[data-wa-raw]");
-      if (waRaw && waRaw.dataset.waRaw) { openWhatsApp(waRaw.dataset.waRaw); return; }
+      if (waRaw && waRaw.dataset.waRaw) {
+        const rawTask = waRaw.dataset.waId ? state.tasks.find(x => x.id === waRaw.dataset.waId) : null;
+        const decTask = rawTask ? decorate(rawTask) : null;
+        messageOnWhatsApp({ person: waRaw.dataset.waPerson || "", task: decTask, text: waRaw.dataset.waRaw });
+        return;
+      }
+
+      const waPick = e.target.closest("[data-wa-pick]");
+      if (waPick) {
+        const p = waPick.dataset.waPick;
+        const rawTask = state.waDraft.taskId ? state.tasks.find(x => x.id === state.waDraft.taskId) : null;
+        const decTask = rawTask ? decorate(rawTask) : null;
+        state.waDraft.person = p;
+        state.waDraft.phone = resolvePhone(p, decTask);
+        if (decTask) state.waDraft.text = /^friday$/i.test(p) ? buildFridayPrompt(decTask) : buildWhatsAppNudge(decTask, p);
+        render();
+        return;
+      }
+
+      const waCt = e.target.closest("[data-wa-contact]");
+      if (waCt) {
+        const nm = waCt.dataset.waContact;
+        messageOnWhatsApp({ person: nm, text: /^friday$/i.test(nm) ? buildFridayPrompt(null, "") : `Hey ${nm.split(/\s+/)[0]}, ` });
+        return;
+      }
+
+      const friTask = e.target.closest("[data-friday-task]");
+      if (friTask) {
+        const raw = state.tasks.find(x => x.id === friTask.dataset.fridayTask);
+        if (raw) {
+          const t = decorate(raw);
+          messageOnWhatsApp({ person: "Friday", task: t, text: buildFridayPrompt(t) });
+        }
+        return;
+      }
+
+      const friMsg = e.target.closest("[data-friday-msg]");
+      if (friMsg) {
+        const m = state.chat.find(x => x.id === friMsg.dataset.fridayMsg);
+        if (m) {
+          messageOnWhatsApp({ person: "Friday", text: buildFridayPrompt(null, m.claudePrompt || m.text) });
+        }
+        return;
+      }
 
       const cpWa = e.target.closest("[data-copy-wa]");
       if (cpWa) {
@@ -3098,9 +3385,13 @@
         else if (a === "open-checkin") { state.checkinMode = (new Date().getHours() >= 17) ? "evening" : "morning"; state.rollSelected = {}; state.modal = "checkin"; render(); }
         else if (a === "open-sweep") { state.sweepIdx = 0; state.modal = "sweep"; render(); }
         else if (a === "open-settings") { state.modal = "settings"; render(); }
+        else if (a === "open-contacts") { state.modal = "contacts"; render(); }
         else if (a === "open-pair") { state.pairStatus = ""; state.modal = "pair"; render(); }
         else if (a === "open-problems") { state.modal = "problems"; render(); }
         else if (a === "open-claude-hand") { state.claudeDraft = { taskId: "", task: "", context: state.aiInput || "" }; state.modal = "claude"; render(); }
+        else if (a === "text-friday") { messageOnWhatsApp({ person: "Friday", text: buildFridayPrompt(null, state.aiInput || "") }); }
+        else if (a === "edit-wa-num") { if (state.waDraft.person) { state.waDraft.phone = state.contacts[state.waDraft.person] || ""; delete state.contacts[state.waDraft.person]; lsSet(STORE.CONTACTS, state.contacts); render(); } }
+        else if (a === "wa-fallback-picker") { const txt = state.waDraft.text; state.modal = null; render(); openWhatsApp(txt, ""); }
         else if (a === "toggle-focus-today") { state.focusShowAllToday = !state.focusShowAllToday; render(); }
         else if (a === "toggle-detail-notes") { state.detailAllNotes = !state.detailAllNotes; render(); }
         else if (a === "start-edit-title") { state.editingTitle = true; render(); }
@@ -3122,7 +3413,7 @@
           }
           state.wipeSure = false;
           state.auth = { apiUrl: "", apiToken: "" };
-          state.queue = []; state.problems = []; state.doneLog = []; state.pinnedIds = []; state.chat = [];
+          state.queue = []; state.problems = []; state.doneLog = []; state.pinnedIds = []; state.chat = []; state.contacts = {};
           state.people = []; state.sheetUrl = ""; state.factSheetUrl = ""; state.handoverUrl = "";
           state.doneToday = 0; state.aiEnabled = false; state.authBad = false; state.syncErr = "";
           Object.values(STORE).forEach(k => { try { localStorage.removeItem(k); } catch (err) {} });
@@ -3188,8 +3479,12 @@
 
     const cached = lsGet(STORE.CACHE, null);
     if (isPaired() && cached && Array.isArray(cached.tasks)) {
+      if (cached.serverVersion) state.serverVersion = Number(cached.serverVersion) || 5;
       state.base = cached.tasks;
       state.people = cached.people || [];
+      if (cached.contacts && typeof cached.contacts === "object") {
+        state.contacts = Object.assign({}, cached.contacts, state.contacts);
+      }
       state.doneToday = cached.doneToday || 0;
       state.aiEnabled = Boolean(cached.aiEnabled);
       state.aiProvider = cached.aiProvider || "";
