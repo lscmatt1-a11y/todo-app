@@ -1851,13 +1851,46 @@
             type: "pin", id: t.id, label: `Pin ${t.id} to Top 3: ${t.title.slice(0, 55)}`
           })),
           suggestClaude: false,
-          claudePrompt: ""
+          claudePrompt: "",
+          isQueryFallback: true
+        };
+      }
+
+      if (/overdue/i.test(low)) {
+        const overdue = openAll.filter(t => t.days != null && t.days < 0).sort((a, b) => (b.isHard - a.isHard) || (b.days - a.days));
+        if (!overdue.length) {
+          return { reply: "You have no overdue tasks right now.", actions: [], suggestClaude: false, claudePrompt: "", isQueryFallback: true };
+        }
+        const hardOver = overdue.filter(t => t.isHard);
+        const recentOver = overdue.filter(t => !t.isHard && t.days >= -7);
+        const oldOver = overdue.filter(t => !t.isHard && t.days < -7);
+        const lines = [`You have ${overdue.length} overdue tasks (${hardOver.length} hard deadlines, ${recentOver.length} from the last 7 days, ${oldOver.length} older).`];
+        if (hardOver.length) {
+          lines.push("\nHard deadlines to clear or update first:");
+          hardOver.slice(0, 4).forEach(t => lines.push(`- ${t.id}: ${t.title} (${Math.abs(t.days)}d late)`));
+        }
+        if (recentOver.length) {
+          lines.push("\nRecent overdue (last 7 days):");
+          recentOver.slice(0, 4).forEach(t => lines.push(`- ${t.id}: ${t.title} (${Math.abs(t.days)}d late)`));
+        }
+        if (oldOver.length) {
+          lines.push(`\n${oldOver.length} older items can be cleared quickly using Focus -> Overdue Sweep.`);
+        }
+        const pinCands = [...hardOver, ...recentOver].filter(t => !state.pinnedIds.includes(t.id)).slice(0, Math.max(0, 3 - state.pinnedIds.length));
+        return {
+          reply: lines.join("\n"),
+          actions: pinCands.map(t => ({
+            type: "pin", id: t.id, label: `Pin ${t.id} to Top 3: ${t.title.slice(0, 55)}`
+          })),
+          suggestClaude: false,
+          claudePrompt: "",
+          isQueryFallback: true
         };
       }
 
       if (/who.*chase|waiting/i.test(low)) {
         const waiting = openAll.filter(t => t.isWaiting).slice(0, 6);
-        if (!waiting.length) return { reply: "No tasks are marked Waiting right now.", actions: [], suggestClaude: false, claudePrompt: "" };
+        if (!waiting.length) return { reply: "No tasks are marked Waiting right now.", actions: [], suggestClaude: false, claudePrompt: "", isQueryFallback: true };
         return {
           reply: `You have ${openAll.filter(t => t.isWaiting).length} tasks marked Waiting. Tap below to open WhatsApp directly:`,
           actions: waiting.slice(0, 4).map(t => {
@@ -1865,7 +1898,8 @@
             return { type: "whatsapp", id: t.id, person: p, label: `Message ${p || t.id}: ${t.title.slice(0, 55)}`, whatsappText: buildWhatsAppNudge(t, p) };
           }),
           suggestClaude: false,
-          claudePrompt: ""
+          claudePrompt: "",
+          isQueryFallback: true
         };
       }
 
@@ -1919,6 +1953,18 @@
         suggestClaude: true,
         claudePrompt: clean
       };
+    }
+
+    function formatAiError(err) {
+      const raw = String((err && err.message) || err || "").trim();
+      if ((err && err.code === "ai_busy") || /\b(503|429|502|504)\b|UNAVAILABLE|high demand|overloaded|temporarily busy/i.test(raw)) {
+        return "Live AI is temporarily busy (high demand). Tap Try again in a moment, or hand this straight to Claude.";
+      }
+      if ((err && err.name === "AbortError") || /aborted|timed out/i.test(raw)) {
+        return "Live AI took too long to respond. Tap Try again, or hand this straight to Claude.";
+      }
+      const clean = raw.replace(/\{[\s\S]*$/m, "").replace(/[:\s]+$/, "").trim();
+      return `Could not reach live AI${clean ? ` (${clean.slice(0, 100)})` : ""}. Tap Try again, or hand this straight to Claude.`;
     }
 
     async function sendAiMessage(customText) {
@@ -1982,16 +2028,34 @@
             ts: Date.now()
           });
         } else {
-          state.chat.push({
-            id: newOpId(),
-            role: "assistant",
-            text: `Could not reach AI (${err && err.message ? err.message : err}). You can still hand this straight to Claude.`,
-            actions: [],
-            applied: false,
-            suggestClaude: true,
-            claudePrompt: text,
-            ts: Date.now()
-          });
+          const local = localTriage(text, openAll);
+          if (local && local.isQueryFallback) {
+            state.chat.push({
+              id: newOpId(),
+              role: "assistant",
+              text: `Live AI is temporarily busy, so here is an instant local triage:\n\n${local.reply}`,
+              actions: (local.actions || []).map(a => ({ ...a, checked: true })),
+              applied: false,
+              suggestClaude: true,
+              claudePrompt: text,
+              retryPrompt: text,
+              retryFocusId: focusId,
+              ts: Date.now()
+            });
+          } else {
+            state.chat.push({
+              id: newOpId(),
+              role: "assistant",
+              text: formatAiError(err),
+              actions: [],
+              applied: false,
+              suggestClaude: true,
+              claudePrompt: text,
+              retryPrompt: text,
+              retryFocusId: focusId,
+              ts: Date.now()
+            });
+          }
         }
       }
       state.aiBusy = false;
@@ -2438,6 +2502,7 @@
                   ` : ""}
                   ${m.role === "assistant" ? `
                     <div class="msg-foot">
+                      ${m.retryPrompt ? `<button type="button" class="act-pill" data-retry-msg="${esc(m.id)}">Try again</button>` : ""}
                       <button type="button" class="claude-chip" data-hand-msg="${esc(m.id)}">${ICONS.hand}<span>${m.suggestClaude ? "Recommended: Hand to Claude" : "Hand to Claude"}</span></button>
                       <button type="button" class="wa-btn" data-friday-msg="${esc(m.id)}">${ICONS.wa}<span>Text Friday</span></button>
                     </div>
@@ -3316,6 +3381,16 @@
           };
           state.modal = "claude";
           render();
+        }
+        return;
+      }
+
+      const retryMsg = e.target.closest("[data-retry-msg]");
+      if (retryMsg) {
+        const m = state.chat.find(x => x.id === retryMsg.dataset.retryMsg);
+        if (m && m.retryPrompt) {
+          state.aiFocusTaskId = m.retryFocusId || "";
+          sendAiMessage(m.retryPrompt);
         }
         return;
       }
