@@ -1,4 +1,4 @@
-const CACHE_NAME = 'todo-app-v9';
+const CACHE_NAME = 'todo-app-v11';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -20,6 +20,82 @@ self.addEventListener('activate', event => {
     caches.keys()
       .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('push', event => {
+  let payload = {
+    title: 'To-Do · Friday',
+    body: 'You have a new update ready in To-Do.',
+    tag: 'todo-update',
+    url: './?tab=focus',
+    tab: 'focus',
+    jobId: '',
+    taskId: ''
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = Object.assign(payload, parsed);
+      }
+    } catch (e) {
+      try {
+        const txt = event.data.text();
+        if (txt) payload.body = txt;
+      } catch (e2) {}
+    }
+  }
+
+  const showPromise = self.registration.showNotification(payload.title || 'To-Do', {
+    body: payload.body || '',
+    icon: './apple-touch-icon.png',
+    badge: './icon-192.png',
+    tag: payload.tag || 'todo-update',
+    renotify: true,
+    data: {
+      url: payload.url || './',
+      tab: payload.tab || 'focus',
+      jobId: payload.jobId || '',
+      taskId: payload.taskId || ''
+    }
+  });
+
+  const notifyClients = self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    list.forEach(client => {
+      try { client.postMessage({ type: 'PUSH_RECEIVED', payload }); } catch (e) {}
+    });
+  });
+
+  event.waitUntil(Promise.all([showPromise, notifyClients]));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const data = (event.notification && event.notification.data) || {};
+  const targetUrl = data.url || './';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clientList => {
+      for (let i = 0; i < clientList.length; i++) {
+        const client = clientList[i];
+        if (client && 'focus' in client) {
+          try {
+            client.postMessage({
+              type: 'PUSH_OPEN',
+              tab: data.tab || 'focus',
+              jobId: data.jobId || '',
+              taskId: data.taskId || ''
+            });
+          } catch (e) {}
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+    })
   );
 });
 

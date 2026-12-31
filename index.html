@@ -1088,16 +1088,33 @@
 
   <script>
   (() => {
+    let swRegPromise = null;
     if ("serviceWorker" in navigator) {
       const hadController = Boolean(navigator.serviceWorker.controller);
       let swRefreshing = false;
-      navigator.serviceWorker.register("./sw.js").then(reg => {
+      swRegPromise = navigator.serviceWorker.register("./sw.js").then(reg => {
         reg.update().catch(() => {});
-      }).catch(() => {});
+        return reg;
+      }).catch(() => null);
       navigator.serviceWorker.addEventListener("controllerchange", () => {
         if (!hadController || swRefreshing || state.syncing || state.modal || typing()) return;
         swRefreshing = true;
         window.location.reload();
+      });
+      navigator.serviceWorker.addEventListener("message", ev => {
+        const d = (ev && ev.data) || {};
+        if (d.type === "PUSH_RECEIVED") {
+          if (isPaired()) flushAndSync(true);
+        } else if (d.type === "PUSH_OPEN") {
+          if (d.tab) state.tab = d.tab;
+          if (d.tab === "ai") state.unreadAgy = 0;
+          if (d.taskId) {
+            const hit = state.tasks.find(x => x.id.toUpperCase() === String(d.taskId).toUpperCase());
+            if (hit) { state.detailId = hit.id; state.modal = "detail"; }
+          }
+          render();
+          if (isPaired()) flushAndSync(true);
+        }
       });
     }
 
@@ -1108,7 +1125,8 @@
       CONTACTS: "todo_app_contacts_v1",
       QUEUE: "todo_app_queue_v2",
       PROBLEMS: "todo_app_problems_v1",
-      CHAT: "todo_app_chat_v1"
+      CHAT: "todo_app_chat_v1",
+      AGY_SEEN: "todo_app_agy_seen_v1"
     };
 
     const AREA_DOT = Object.assign(Object.create(null), { Personal: "var(--dot-3)" });
@@ -1151,7 +1169,8 @@
       sync: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>`,
       copy: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
       hand: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M7 7h10v10"/></svg>`,
-      edit: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`
+      edit: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+      bell: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>`
     };
 
     const DEMO_TASKS = [
@@ -1212,6 +1231,7 @@
       focusShowAllToday: false,
       peopleMode: "waiting",
       themePref: "system",
+      quietHours: true,
       pinnedIds: [],
       openGroups: { hard: false, over: false, today: true, soon: true, week: false, later: false, someday: false },
       highlightId: null,
@@ -1236,13 +1256,21 @@
       // Check-in sheet state
       checkinMode: (new Date().getHours() >= 17) ? "evening" : "morning",
       rollSelected: {},
-      // AI chat state
+      // AI chat & Send to Antigravity state
       aiInput: "",
       aiBusy: false,
       aiFocusTaskId: "",
       recording: false,
-      // Claude handoff modal state
-      claudeDraft: { task: "", context: "", taskId: "" },
+      antigravityJobs: [],
+      agySeenIds: lsGet(STORE.AGY_SEEN, []),
+      unreadAgy: 0,
+      agyRunningId: "",
+      agyDraft: { task: "", context: "", taskId: "" },
+      // iOS Web Push state
+      vapidPublicKey: "",
+      pushStatus: "checking",
+      pushEndpoint: "",
+      pushBusy: false,
       // Direct WhatsApp message modal state
       waDraft: { person: "", candidates: [], phone: "", text: "", taskId: "" }
     };
@@ -1266,6 +1294,8 @@
         doneToday: state.doneToday,
         aiEnabled: state.aiEnabled,
         aiProvider: state.aiProvider,
+        antigravityJobs: state.antigravityJobs,
+        vapidPublicKey: state.vapidPublicKey,
         sheetUrl: state.sheetUrl,
         factSheetUrl: state.factSheetUrl,
         handoverUrl: state.handoverUrl,
@@ -1299,7 +1329,7 @@
         });
         return;
       }
-      if (op.action === "handToClaude" || op.action === "savePrefs" || op.action === "saveContact") return;
+      if (op.action === "sendToAntigravity" || op.action === "handToClaude" || op.action === "savePrefs" || op.action === "saveContact") return;
       const t = tasks.find(x => x.id === p.id);
       if (op.action === "undo") {
         if (t) t.status = p.prevStatus;
@@ -1326,7 +1356,7 @@
     }
 
     function savePrefsLocalAndRemote() {
-      const prefs = { pinnedIds: state.pinnedIds.slice(0, 3), themePref: state.themePref };
+      const prefs = { pinnedIds: state.pinnedIds.slice(0, 3), themePref: state.themePref, quietHours: state.quietHours !== false };
       lsSet(STORE.PREFS, prefs);
       if (!isPaired()) return;
       if (!state.syncing) state.queue = state.queue.filter(o => o.action !== "savePrefs");
@@ -1412,13 +1442,16 @@
         state.doneToday = d.doneToday || 0;
         state.aiEnabled = Boolean(d.aiEnabled);
         state.aiProvider = d.aiProvider || "";
+        if (d.vapidPublicKey) state.vapidPublicKey = d.vapidPublicKey;
+        if (Array.isArray(d.antigravityJobs)) ingestAntigravityJobs(d.antigravityJobs, quiet);
         state.sheetUrl = d.sheetUrl || "";
         state.factSheetUrl = d.factSheetUrl || "";
         state.handoverUrl = d.handoverUrl || "";
         if (d.prefs && !state.queue.some(o => o.action === "savePrefs")) {
           if (Array.isArray(d.prefs.pinnedIds)) state.pinnedIds = d.prefs.pinnedIds.slice(0, 3);
           if (d.prefs.themePref) { state.themePref = d.prefs.themePref; applyTheme(); }
-          lsSet(STORE.PREFS, { pinnedIds: state.pinnedIds, themePref: state.themePref });
+          if (typeof d.prefs.quietHours === "boolean") state.quietHours = d.prefs.quietHours;
+          lsSet(STORE.PREFS, { pinnedIds: state.pinnedIds, themePref: state.themePref, quietHours: state.quietHours });
         }
         state.updatedAt = d.updatedAt || "";
         state.syncErr = "";
@@ -1455,7 +1488,7 @@
       const t = state.base.find(x => x.id === p.id);
       const name = p.title || (t ? t.task : p.id);
       if (op.action === "quickAdd") return `Add "${p.task}"${p.due ? ", due " + p.due : ""}`;
-      if (op.action === "handToClaude") return `Hand to Claude: ${p.task}`;
+      if (op.action === "sendToAntigravity" || op.action === "handToClaude") return `Send to Antigravity: ${p.task}`;
       if (op.action === "saveContact") return `Save WhatsApp number for ${p.name}`;
       if (op.action === "tick") return `Mark done: ${name}`;
       if (op.action === "undo") return `Undo done: ${name}`;
@@ -1464,6 +1497,191 @@
       if (patch.status !== undefined) return `Set "${name}" to ${patch.status}`;
       if (patch.prependNote) return `Note on "${name}": ${patch.prependNote}`;
       return op.action;
+    }
+
+    function ingestAntigravityJobs(jobs, quiet) {
+      state.antigravityJobs = Array.isArray(jobs) ? jobs : [];
+      let added = 0;
+      state.antigravityJobs.forEach(j => {
+        if (!j || j.status !== "done" || !j.jobId || !j.reply) return;
+        if (state.agySeenIds.includes(j.jobId)) return;
+        state.agySeenIds.push(j.jobId);
+        state.chat.push({
+          id: "agymsg_" + j.jobId,
+          role: "assistant",
+          fromAntigravity: true,
+          agyTitle: j.task || "Antigravity reply",
+          agyStamp: j.completedAt || "",
+          text: j.reply,
+          actions: (j.actions || []).map(a => ({ ...a, checked: true })),
+          applied: false,
+          suggestAntigravity: false,
+          antigravityPrompt: "",
+          ts: j.completedMs || Date.now()
+        });
+        added++;
+      });
+      if (added) {
+        state.agySeenIds = state.agySeenIds.slice(-60);
+        lsSet(STORE.AGY_SEEN, state.agySeenIds);
+        saveChat();
+        if (state.tab !== "ai") state.unreadAgy += added;
+        else scrollChatBottom();
+        if (!quiet) showToast("Antigravity reply ready", false);
+      }
+    }
+
+    async function submitSendToAntigravity(task, context, taskId) {
+      const payload = { task, context, taskId: taskId || "" };
+      if (!isPaired() || !navigator.onLine) {
+        addChange("sendToAntigravity", payload);
+        showToast("Saved on phone · queues for Antigravity on next signal", false);
+        return;
+      }
+      try {
+        const res = await apiPost("sendToAntigravity", payload);
+        if (Array.isArray(res.jobs)) state.antigravityJobs = res.jobs;
+        else if (res.job) state.antigravityJobs.push(res.job);
+        saveCache();
+        showToast("Queued for Antigravity (replies within 5 min)", false);
+        render();
+      } catch (err) {
+        addChange("sendToAntigravity", payload);
+        showToast("Queued locally for Antigravity", false);
+      }
+    }
+
+    async function runAntigravityJobNow(jobId) {
+      if (!isPaired() || !navigator.onLine || state.agyRunningId) return;
+      state.agyRunningId = jobId || "any";
+      render();
+      try {
+        const res = await apiPost("runAntigravityNow", { jobId: jobId || "" });
+        if (res.data && Array.isArray(res.data.antigravityJobs)) {
+          ingestAntigravityJobs(res.data.antigravityJobs, false);
+        } else if (Array.isArray(res.jobs)) {
+          ingestAntigravityJobs(res.jobs, false);
+        }
+        saveCache();
+      } catch (err) {
+        showToast("Antigravity is still working (will push within 5 min)", false);
+      }
+      state.agyRunningId = "";
+      render();
+    }
+
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = window.atob(base64);
+      const outputArray = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+      return outputArray;
+    }
+
+    function isStandalonePwa() {
+      return Boolean(window.navigator.standalone || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches));
+    }
+
+    async function refreshPushState() {
+      const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+        state.pushStatus = isIos && !isStandalonePwa() ? "need_homescreen" : "unsupported";
+        return;
+      }
+      if (Notification.permission === "denied") {
+        state.pushStatus = "denied";
+        return;
+      }
+      try {
+        const reg = swRegPromise ? await swRegPromise : await navigator.serviceWorker.ready;
+        const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+        if (sub && sub.endpoint) {
+          state.pushStatus = "on";
+          state.pushEndpoint = sub.endpoint;
+        } else {
+          state.pushStatus = "off";
+          state.pushEndpoint = "";
+        }
+      } catch (e) {
+        state.pushStatus = "off";
+      }
+    }
+
+    async function enablePushAlerts() {
+      if (!isPaired()) { showToast("Connect your device key first", false); return; }
+      if (!("PushManager" in window) || !("Notification" in window)) {
+        showToast("Open To-Do from your iPhone Home Screen icon to enable push", false);
+        return;
+      }
+      state.pushBusy = true;
+      render();
+      try {
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") {
+          state.pushStatus = perm === "denied" ? "denied" : "off";
+          showToast("Allow notifications in iPhone Settings to receive alerts", false);
+          state.pushBusy = false;
+          render();
+          return;
+        }
+        if (!state.vapidPublicKey) {
+          const ping = await apiPost("ping", {});
+          if (ping.vapidPublicKey) state.vapidPublicKey = ping.vapidPublicKey;
+        }
+        if (!state.vapidPublicKey) throw new Error("Update Apps Script to v11 first");
+        const reg = swRegPromise ? await swRegPromise : await navigator.serviceWorker.ready;
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(state.vapidPublicKey)
+          });
+        }
+        await apiPost("pushSubscribe", {
+          subscription: sub.toJSON(),
+          device: /iPhone/i.test(navigator.userAgent || "") ? "iPhone" : "Device"
+        });
+        state.pushStatus = "on";
+        state.pushEndpoint = sub.endpoint;
+        saveCache();
+        showToast("iPhone push alerts turned on", false);
+      } catch (err) {
+        showToast("Push setup failed: " + String((err && err.message) || err).slice(0, 80), false);
+      }
+      state.pushBusy = false;
+      render();
+    }
+
+    async function disablePushAlerts() {
+      state.pushBusy = true;
+      render();
+      try {
+        const reg = swRegPromise ? await swRegPromise : await navigator.serviceWorker.ready;
+        const sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+        const ep = (sub && sub.endpoint) || state.pushEndpoint || "";
+        if (sub) await sub.unsubscribe().catch(() => {});
+        if (isPaired() && ep) await apiPost("pushUnsubscribe", { endpoint: ep }).catch(() => {});
+        state.pushStatus = "off";
+        state.pushEndpoint = "";
+        showToast("Push alerts turned off", false);
+      } catch (err) {}
+      state.pushBusy = false;
+      render();
+    }
+
+    async function sendTestPushAlert() {
+      if (!isPaired()) return;
+      state.pushBusy = true;
+      render();
+      try {
+        const res = await apiPost("pushTest", {});
+        showToast(res.sent ? "Test push sent to your iPhone" : (res.error || "No active subscription"), false);
+      } catch (err) {
+        showToast("Test push failed: " + String((err && err.message) || err).slice(0, 70), false);
+      }
+      state.pushBusy = false;
+      render();
     }
 
     function parseDue(s) {
@@ -1587,31 +1805,62 @@
       return digits;
     }
 
+    function isFridayName(person) {
+      return /^(?:f\.?r\.?i\.?d\.?a\.?y\.?|fri)$/i.test(String(person || "").trim());
+    }
+
+    function stripExternalTaskIds(rawText, person) {
+      if (isFridayName(person)) return String(rawText ?? "").trim();
+      const raw = String(rawText ?? "");
+      if (!raw) return "";
+      return raw
+        .split(/\r?\n/)
+        .map(line => {
+          let s = line
+            .replace(/\[\s*T-?\d+\s*\]\s*[:\-–—]?\s*/gi, "")
+            .replace(/\(\s*T-?\d+\s*\)\s*[:\-–—]?\s*/gi, "")
+            .replace(/\b(?:task|item|row)\s+T-?\d+\b\s*[:\-–—]?\s*/gi, "")
+            .replace(/\bT-?\d+\b\s*[:\-–—]\s*/gi, "")
+            .replace(/\b(?:on|for|re|about)\s+T-?\d+\s+(?=[A-Za-z0-9])/gi, m => m.replace(/\s+T-?\d+\s+/i, " "))
+            .replace(/\s+\bT-?\d+\b/gi, "")
+            .replace(/^T-?\d+\b\s*/gi, "")
+            .replace(/\s*[—–]\s*/g, ", ")
+            .replace(/\s+([,?;!])/g, "$1")
+            .replace(/,\s*,+/g, ",")
+            .replace(/[ \t]{2,}/g, " ")
+            .trim();
+          return s.replace(/^[,:\-]+\s*/, "").replace(/\s+\b(?:on|for|re|about|regarding)$/i, "").replace(/\.+$/, "");
+        })
+        .join("\n")
+        .trim();
+    }
+
     function buildWhatsAppNudge(t, explicitPerson) {
       const who = explicitPerson || detectPeople(t)[0] || "";
       const first = who ? who.split(/\s+/)[0] : "";
-      const topic = t.title.replace(/\.+$/, "").slice(0, 100);
+      const topic = stripExternalTaskIds(t.title.replace(/\.+$/, ""), who).slice(0, 100);
       const dueBit = t.days != null && t.days <= 2 && t.days >= 0 ? ` (hoping to wrap by ${relDate(t)})` : "";
       return `${first ? `Hey ${first}, quick check-in on ` : "Quick check-in on "}${topic}${dueBit}\nAny update from your side?`;
     }
 
     function buildMultiWhatsAppNudge(person, list) {
       const first = person ? person.split(/\s+/)[0] : "";
-      const lines = list.slice(0, 5).map(t => `- ${t.title.replace(/\.+$/, "").slice(0, 90)}`);
+      const lines = list.slice(0, 5).map(t => `- ${stripExternalTaskIds(t.title.replace(/\.+$/, ""), person).slice(0, 90)}`);
       return `Hey ${first || person}, quick check-in on ${list.length === 1 ? "this" : "a few things"}:\n${lines.join("\n")}\nAny updates from your side?`;
     }
 
     function buildFridayPrompt(t, extraText) {
       if (t) {
-        return `Hey Friday, on ${t.id} (${t.title}${t.due ? ", due " + t.due : ""}): ${extraText || "can you check on this or pass an update to Claude?"}`;
+        return `Hey Friday, on ${t.id} (${t.title}${t.due ? ", due " + t.due : ""}): ${extraText || "can you check on this or log an update?"}`;
       }
       return extraText ? `Hey Friday, ${extraText}` : "Hey Friday, quick update on my to-dos: ";
     }
 
-    function openWhatsApp(text, phoneDigits) {
+    function openWhatsApp(text, phoneDigits, person) {
       const digits = cleanPhone(phoneDigits);
+      const cleanTxt = isFridayName(person) ? (text || "") : stripExternalTaskIds(text || "", person);
       const base = digits ? `https://wa.me/${digits}` : "https://wa.me/";
-      const url = base + "?text=" + encodeURIComponent(text || "");
+      const url = base + "?text=" + encodeURIComponent(cleanTxt);
       window.open(url, "_blank", "noopener,noreferrer");
     }
 
@@ -1619,11 +1868,12 @@
       const t = opts.task || null;
       const people = opts.candidates || (opts.person ? [opts.person] : (t ? detectPeople(t) : []));
       const person = opts.person || (people.length === 1 ? people[0] : (people[0] || ""));
-      const text = opts.text != null ? opts.text : (t ? buildWhatsAppNudge(t, person) : "");
+      const rawText = opts.text != null ? opts.text : (t ? (isFridayName(person) ? buildFridayPrompt(t) : buildWhatsAppNudge(t, person)) : "");
+      const text = isFridayName(person) ? rawText : stripExternalTaskIds(rawText, person);
       if (person && (opts.person || people.length <= 1)) {
         const digits = resolvePhone(person, t);
         if (digits) {
-          openWhatsApp(text, digits);
+          openWhatsApp(text, digits, person);
           return;
         }
       }
@@ -1823,10 +2073,16 @@
       `;
     }
 
-    function localTriage(text, openAll) {
+    function localTriage(text, openAll, focusId) {
       const clean = String(text || "").trim();
       const low = clean.toLowerCase();
-      // Helpful offline / pre-key queries
+
+      // Specific task ID query
+      const idM = clean.match(/\b(T\d+)\b/i);
+      const targetId = focusId || (idM ? idM[1].toUpperCase() : "");
+      const focused = targetId ? openAll.find(t => t.id.toUpperCase() === targetId.toUpperCase()) : null;
+
+      // Helpful offline / fallback queries in Friday's crisp voice
       if (/plan my day|what.*urgent|what should i do|focus/i.test(low)) {
         const hardUpcoming = openAll.filter(t => t.isHard && t.days != null && t.days >= 0 && t.days <= 2).sort((a, b) => a.days - b.days);
         const hardOver = openAll.filter(t => t.isHard && t.days != null && t.days < 0).sort((a, b) => b.days - a.days);
@@ -1841,25 +2097,25 @@
           todayAct.forEach(t => lines.push(`- ${t.id}: ${t.title}`));
         }
         if (hardOver.length) {
-          lines.push((lines.length ? "\n" : "") + `Overdue hard deadlines (${hardOver.length}): tap All -> Hard or Sweep to clear old ones.`);
+          lines.push((lines.length ? "\n" : "") + `Overdue hard deadlines (${hardOver.length}): tap All > Hard or Sweep to clear older ones.`);
         }
-        if (!lines.length) lines.push("Nothing urgent due in the next 48 hours. You can sweep overdue items or pick a Top 3.");
+        if (!lines.length) lines.push("Nothing urgent due in the next 48 hours. You can sweep overdue items or lock in your Top 3.");
         const pinCands = [...hardUpcoming, ...todayAct].filter(t => !state.pinnedIds.includes(t.id)).slice(0, Math.max(0, 3 - state.pinnedIds.length));
         return {
           reply: lines.join("\n"),
           actions: pinCands.map(t => ({
             type: "pin", id: t.id, label: `Pin ${t.id} to Top 3: ${t.title.slice(0, 55)}`
           })),
-          suggestClaude: false,
-          claudePrompt: "",
+          suggestAntigravity: false,
+          antigravityPrompt: "",
           isQueryFallback: true
         };
       }
 
-      if (/overdue/i.test(low)) {
+      if (/overdue|triage|behind/i.test(low)) {
         const overdue = openAll.filter(t => t.days != null && t.days < 0).sort((a, b) => (b.isHard - a.isHard) || (b.days - a.days));
         if (!overdue.length) {
-          return { reply: "You have no overdue tasks right now.", actions: [], suggestClaude: false, claudePrompt: "", isQueryFallback: true };
+          return { reply: "You are completely clear on overdue tasks right now.", actions: [], suggestAntigravity: false, antigravityPrompt: "", isQueryFallback: true };
         }
         const hardOver = overdue.filter(t => t.isHard);
         const recentOver = overdue.filter(t => !t.isHard && t.days >= -7);
@@ -1874,7 +2130,7 @@
           recentOver.slice(0, 4).forEach(t => lines.push(`- ${t.id}: ${t.title} (${Math.abs(t.days)}d late)`));
         }
         if (oldOver.length) {
-          lines.push(`\n${oldOver.length} older items can be cleared quickly using Focus -> Overdue Sweep.`);
+          lines.push(`\n${oldOver.length} older items can be cleared in seconds via Focus > Overdue Sweep.`);
         }
         const pinCands = [...hardOver, ...recentOver].filter(t => !state.pinnedIds.includes(t.id)).slice(0, Math.max(0, 3 - state.pinnedIds.length));
         return {
@@ -1882,23 +2138,65 @@
           actions: pinCands.map(t => ({
             type: "pin", id: t.id, label: `Pin ${t.id} to Top 3: ${t.title.slice(0, 55)}`
           })),
-          suggestClaude: false,
-          claudePrompt: "",
+          suggestAntigravity: false,
+          antigravityPrompt: "",
           isQueryFallback: true
         };
       }
 
-      if (/who.*chase|waiting/i.test(low)) {
-        const waiting = openAll.filter(t => t.isWaiting).slice(0, 6);
-        if (!waiting.length) return { reply: "No tasks are marked Waiting right now.", actions: [], suggestClaude: false, claudePrompt: "", isQueryFallback: true };
+      const knownPeople = [...new Set([...(state.people || []), ...Object.keys(state.contacts || {})].filter(p => p && !isFridayName(p)))];
+      const hitPerson = knownPeople.find(p => new RegExp(`\\b${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(clean));
+
+      if (/who.*chase|waiting/i.test(low) || hitPerson) {
+        const pool = hitPerson
+          ? openAll.filter(t => detectPeople(t).some(x => x.toLowerCase() === hitPerson.toLowerCase()))
+          : openAll.filter(t => t.isWaiting);
+        if (!pool.length) {
+          return {
+            reply: hitPerson ? `Nothing open mentions ${hitPerson} right now.` : "No tasks are marked Waiting right now.",
+            actions: [],
+            suggestAntigravity: false,
+            antigravityPrompt: "",
+            isQueryFallback: true
+          };
+        }
         return {
-          reply: `You have ${openAll.filter(t => t.isWaiting).length} tasks marked Waiting. Tap below to open WhatsApp directly:`,
-          actions: waiting.slice(0, 4).map(t => {
-            const p = detectPeople(t)[0] || "";
-            return { type: "whatsapp", id: t.id, person: p, label: `Message ${p || t.id}: ${t.title.slice(0, 55)}`, whatsappText: buildWhatsAppNudge(t, p) };
+          reply: hitPerson
+            ? `${hitPerson} is linked to ${pool.length} open item${pool.length === 1 ? "" : "s"}. Tap below to open WhatsApp directly:`
+            : `You have ${pool.length} tasks marked Waiting. Tap below to open WhatsApp directly:`,
+          actions: pool.slice(0, 4).map(t => {
+            const p = hitPerson || detectPeople(t)[0] || "";
+            const cleanLbl = stripExternalTaskIds(t.title, p).slice(0, 52);
+            return { type: "whatsapp", id: t.id, person: p, label: `Message ${p || "contact"}: ${cleanLbl}`, whatsappText: buildWhatsAppNudge(t, p) };
           }),
-          suggestClaude: false,
-          claudePrompt: "",
+          suggestAntigravity: false,
+          antigravityPrompt: "",
+          isQueryFallback: true
+        };
+      }
+
+      if (focused && !/^(?:mark|tick|finish|done|move|push|reschedule)\b/i.test(clean)) {
+        const ppl = detectPeople(focused);
+        const latestNote = focused.notes ? focused.notes.split(/\s*\|\s*/)[0] : "No notes logged yet";
+        const acts = [];
+        if (!state.pinnedIds.includes(focused.id) && state.pinnedIds.length < 3) {
+          acts.push({ type: "pin", id: focused.id, label: `Pin ${focused.id} to Top 3` });
+        }
+        if (ppl.length) {
+          acts.push({
+            type: "whatsapp",
+            id: focused.id,
+            person: ppl[0],
+            label: `Message ${ppl[0]}: ${stripExternalTaskIds(focused.title, ppl[0]).slice(0, 48)}`,
+            whatsappText: buildWhatsAppNudge(focused, ppl[0])
+          });
+        }
+        acts.push({ type: "tick", id: focused.id, label: `Mark ${focused.id} done` });
+        return {
+          reply: `${focused.id} (${focused.title}) is ${focused.status.toLowerCase()}${focused.due ? ", due " + focused.due : ""}.\n\nLatest note: ${latestNote}`,
+          actions: acts,
+          suggestAntigravity: true,
+          antigravityPrompt: `[${focused.id}] ${clean}`,
           isQueryFallback: true
         };
       }
@@ -1924,7 +2222,7 @@
           }
         }
         const stripped = seg.replace(/^(?:remind me to|add task:?|todo:?|need to|i need to)\s+/i, "").trim();
-        if (stripped.length >= 3) {
+        if (stripped.length >= 3 && !/\?$/.test(stripped)) {
           const p = parseQuickAdd(stripped);
           if (p && p.task) {
             const area = p.area || Object.keys(AREA_DOT).find(a => a !== "Personal" && new RegExp(`\\b${a}\\b`, "i").test(stripped)) || "Personal";
@@ -1941,30 +2239,51 @@
 
       if (actions.length) {
         return {
-          reply: state.aiEnabled ? "Offline quick parse ready. Tap Apply to save to your phone:" : "Quick triage parsed locally (add an AI key in Apps Script for full AI chat). Tap Apply or hand this to Claude:",
+          reply: state.aiEnabled ? "Parsed that locally for you. Tap Apply to save to your Sheet:" : "Parsed locally from your list. Tap Apply below, or send heavier work to Antigravity:",
           actions,
-          suggestClaude: !state.aiEnabled,
-          claudePrompt: clean
+          suggestAntigravity: !state.aiEnabled,
+          antigravityPrompt: clean,
+          isQueryFallback: true
         };
       }
       return {
-        reply: state.aiEnabled ? "You are offline right now. I can still log this to Hand to Claude or add it as a task." : "Live AI key is not set in Apps Script yet. You can still hand this straight to Claude or use quick local commands like \"Plan my day\" or \"Mark T232 done\".",
+        reply: state.aiEnabled
+          ? "You are offline right now. Tap Send to Antigravity below to queue this for a background reply as soon as signal returns."
+          : "Tap Send to Antigravity below to run this in your cloud watcher (replies within 5 minutes), or ask \"Plan my day\" / \"Triage my overdue items\".",
         actions: [],
-        suggestClaude: true,
-        claudePrompt: clean
+        suggestAntigravity: true,
+        antigravityPrompt: clean
       };
     }
 
     function formatAiError(err) {
       const raw = String((err && err.message) || err || "").trim();
       if ((err && err.code === "ai_busy") || /\b(503|429|502|504)\b|UNAVAILABLE|high demand|overloaded|temporarily busy/i.test(raw)) {
-        return "Live AI is temporarily busy (high demand). Tap Try again in a moment, or hand this straight to Claude.";
+        return "Live AI pools are busy right now. Tap Send to Antigravity below so your 5-minute cloud watcher finishes it and pushes the reply to your iPhone.";
       }
       if ((err && err.name === "AbortError") || /aborted|timed out/i.test(raw)) {
-        return "Live AI took too long to respond. Tap Try again, or hand this straight to Claude.";
+        return "That took too long over mobile data. Tap Try again, or tap Send to Antigravity so it finishes in the background.";
       }
       const clean = raw.replace(/\{[\s\S]*$/m, "").replace(/[:\s]+$/, "").trim();
-      return `Could not reach live AI${clean ? ` (${clean.slice(0, 100)})` : ""}. Tap Try again, or hand this straight to Claude.`;
+      return `Could not reach live AI${clean ? ` (${clean.slice(0, 100)})` : ""}. Tap Try again, or tap Send to Antigravity.`;
+    }
+
+    function sanitizeClientActions(actions) {
+      return (actions || []).map(a => {
+        const copy = { ...a, checked: true };
+        if (String(copy.type || "").toLowerCase() === "whatsapp" && !isFridayName(copy.person)) {
+          copy.whatsappText = stripExternalTaskIds(copy.whatsappText || "", copy.person);
+          if (copy.label) {
+            let lbl = stripExternalTaskIds(copy.label, copy.person);
+            if (/^message\s+[^:]+$/i.test(lbl) && copy.id) {
+              const hit = state.tasks.find(x => x.id.toUpperCase() === String(copy.id).toUpperCase());
+              if (hit) lbl += ": " + stripExternalTaskIds(decorate(hit).title, copy.person).slice(0, 42);
+            }
+            copy.label = lbl;
+          }
+        }
+        return copy;
+      });
     }
 
     async function sendAiMessage(customText) {
@@ -1980,15 +2299,15 @@
       const openAll = state.tasks.map(decorate).filter(t => t.id && t.title && !t.isDone);
 
       if (!isPaired() || !state.online || !state.aiEnabled) {
-        const local = localTriage(text, openAll);
+        const local = localTriage(text, openAll, focusId);
         state.chat.push({
           id: newOpId(),
           role: "assistant",
           text: local.reply,
-          actions: local.actions.map(a => ({ ...a, checked: true })),
+          actions: sanitizeClientActions(local.actions),
           applied: false,
-          suggestClaude: local.suggestClaude,
-          claudePrompt: local.claudePrompt || text,
+          suggestAntigravity: Boolean(local.suggestAntigravity),
+          antigravityPrompt: local.antigravityPrompt || text,
           ts: Date.now()
         });
         saveChat();
@@ -2003,41 +2322,46 @@
       try {
         const hist = state.chat.slice(-7, -1).map(m => ({ role: m.role, text: m.text }));
         const res = await apiPost("aiChat", { message: text, history: hist, focusTaskId: focusId });
+        const sug = Boolean(res.suggestAntigravity || res.suggestClaude);
+        const agyP = res.antigravityPrompt || res.claudePrompt || text;
         state.chat.push({
           id: newOpId(),
           role: "assistant",
-          text: res.reply || "Done.",
-          actions: (res.actions || []).map(a => ({ ...a, checked: true })),
+          text: res.reply || "Sorted.",
+          actions: sanitizeClientActions(res.actions),
           applied: false,
-          suggestClaude: Boolean(res.suggestClaude),
-          claudePrompt: res.claudePrompt || text,
+          localFallback: Boolean(res.localFallback),
+          suggestAntigravity: sug,
+          antigravityPrompt: agyP,
+          retryPrompt: res.localFallback ? text : "",
+          retryFocusId: res.localFallback ? focusId : "",
           ts: Date.now()
         });
       } catch (err) {
         if (err && err.code === "no_ai_key") {
           state.aiEnabled = false;
-          const local = localTriage(text, openAll);
+          const local = localTriage(text, openAll, focusId);
           state.chat.push({
             id: newOpId(),
             role: "assistant",
             text: local.reply,
-            actions: local.actions.map(a => ({ ...a, checked: true })),
+            actions: sanitizeClientActions(local.actions),
             applied: false,
-            suggestClaude: true,
-            claudePrompt: text,
+            suggestAntigravity: true,
+            antigravityPrompt: text,
             ts: Date.now()
           });
         } else {
-          const local = localTriage(text, openAll);
+          const local = localTriage(text, openAll, focusId);
           if (local && local.isQueryFallback) {
             state.chat.push({
               id: newOpId(),
               role: "assistant",
-              text: `Live AI is temporarily busy, so here is an instant local triage:\n\n${local.reply}`,
-              actions: (local.actions || []).map(a => ({ ...a, checked: true })),
+              text: local.reply,
+              actions: sanitizeClientActions(local.actions),
               applied: false,
-              suggestClaude: true,
-              claudePrompt: text,
+              suggestAntigravity: true,
+              antigravityPrompt: text,
               retryPrompt: text,
               retryFocusId: focusId,
               ts: Date.now()
@@ -2049,8 +2373,8 @@
               text: formatAiError(err),
               actions: [],
               applied: false,
-              suggestClaude: true,
-              claudePrompt: text,
+              suggestAntigravity: true,
+              antigravityPrompt: text,
               retryPrompt: text,
               retryFocusId: focusId,
               ts: Date.now()
@@ -2441,32 +2765,47 @@
         "Triage my overdue items",
         "Who should I chase today?"
       ];
-      const badge = state.aiEnabled ? `Live (${state.aiProvider || "AI"})` : "Local triage + Claude";
+      const badge = state.aiEnabled ? "Live AI" : "Local Sheet";
+      const queuedJobs = (state.antigravityJobs || []).filter(j => j && j.status === "queued");
 
       return `
         <header class="topbar">
-          <div class="topbar-left">
-            <span class="eyebrow">${esc(badge)}</span>
-            <div class="title-row"><h1 class="disp">AI Chat</h1></div>
+          <div class="topbar-left" style="min-width:0">
+            <span class="eyebrow" style="white-space:nowrap">${esc(badge)}</span>
+            <div class="title-row"><h1 class="disp">Friday</h1></div>
           </div>
-          <div class="topbar-actions">
-            <button type="button" class="pill-btn" data-act="text-friday">${ICONS.wa}<span>Friday</span></button>
-            <button type="button" class="pill-btn" data-act="open-claude-hand">${ICONS.hand}<span>Claude</span></button>
+          <div class="topbar-actions" style="gap:5px;flex:none">
+            <button type="button" class="pill-btn" style="padding:0 9px" data-act="text-friday">${ICONS.wa}<span>WA</span></button>
+            <button type="button" class="pill-btn" style="padding:0 9px" data-act="open-agy-hand">${ICONS.hand}<span>Antigravity${queuedJobs.length ? ` (${queuedJobs.length})` : ""}</span></button>
             <button type="button" class="pill-btn icon-only ${state.syncing ? "spinning" : ""}" data-act="sync" ${state.syncing ? "disabled" : ""} aria-label="Refresh">${ICONS.sync}</button>
-            ${state.chat.length ? `<button type="button" class="pill-btn" data-act="clear-chat">Clear</button>` : ""}
+            ${state.chat.length ? `<button type="button" class="pill-btn" style="padding:0 9px" data-act="clear-chat">Clear</button>` : ""}
           </div>
         </header>
 
+        ${queuedJobs.length ? `
+          <div class="ai-banner" style="display:grid;gap:7px">
+            ${queuedJobs.map(j => `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <div>
+                  <strong style="font-size:12.5px;color:var(--ink)">Queued for Antigravity: ${esc(j.task)}</strong>
+                  <div style="font-size:11.5px;color:var(--mute)">Replies within 5 min & sends push alert (${esc(j.createdAt || "just now")})</div>
+                </div>
+                <button type="button" class="act-pill on" style="padding:5px 10px;font-size:11.5px;flex:none" data-agy-run="${esc(j.jobId)}" ${state.agyRunningId ? "disabled" : ""}>${state.agyRunningId === j.jobId ? "Running..." : "Run now"}</button>
+              </div>
+            `).join("")}
+          </div>
+        ` : ""}
+
         ${!state.aiEnabled && isPaired() ? `
           <div class="ai-banner">
-            <span><strong>Quick triage is active.</strong> Add <code>GEMINI_API_KEY</code> or <code>ANTHROPIC_API_KEY</code> in Apps Script for full AI chat.</span>
+            <span><strong>Quick Sheet triage is active.</strong> Add <code>GEMINI_API_KEY</code> in Apps Script for live Friday chat & Antigravity cloud replies.</span>
           </div>
         ` : ""}
 
         ${!state.chat.length ? `
           <div class="ai-empty">
-            <h2 class="disp">Ask or brain-dump anything</h2>
-            <p>Dictate messy updates, ask what matters before dinner, or hand heavier drafting straight to Claude. Nothing edits your Sheet until you tap Apply.</p>
+            <h2 class="disp">Ask Friday or brain-dump anything</h2>
+            <p>Dictate messy updates, check what matters before dinner, or send deeper drafting straight to Antigravity (replies within 5 minutes). Nothing edits your Sheet until you tap Apply.</p>
             <div class="prompt-grid">
               ${starters.map(s => `<button type="button" class="prompt-chip" data-prompt="${esc(s)}">${esc(s)}</button>`).join("")}
             </div>
@@ -2476,17 +2815,18 @@
             ${state.chat.map(m => {
               const acts = m.actions || [];
               const editActs = acts.filter(a => a.type !== "whatsapp");
-              const waActs = acts.filter(a => a.type === "whatsapp");
               const checkedCount = editActs.filter(a => a.checked).length;
+              const sugAgy = Boolean(m.suggestAntigravity || m.suggestClaude);
               return `
                 <div class="msg ${m.role === "user" ? "user" : "ai"}">
+                  ${m.fromAntigravity ? `<div class="mono" style="font-size:11px;color:var(--accent);font-weight:700;margin:0 0 4px 4px">Antigravity · ${esc(m.agyTitle || "Reply")}${m.agyStamp ? " · " + esc(m.agyStamp) : ""}</div>` : ""}
                   <div class="bubble">${esc(m.text)}</div>
                   ${acts.length ? `
                     <div class="act-card">
                       ${acts.map((a, idx) => a.type === "whatsapp" ? `
-                        <div class="act-item" style="justify-content:space-between;align-items:center">
-                          <div><span class="act-tag wa">WhatsApp</span>${esc(a.label || a.person || "Follow up")}</div>
-                          <button type="button" class="wa-btn" data-wa-raw="${esc(a.whatsappText || "")}" data-wa-person="${esc(a.person || "")}" data-wa-id="${esc(a.id || "")}">${ICONS.wa}<span>Message</span></button>
+                        <div class="act-item" style="justify-content:space-between;align-items:center;gap:10px">
+                          <div style="min-width:0;flex:1"><span class="act-tag wa">WhatsApp</span>${esc(a.label || a.person || "Follow up")}</div>
+                          <button type="button" class="wa-btn" style="flex:none;white-space:nowrap" data-wa-raw="${esc(a.whatsappText || "")}" data-wa-person="${esc(a.person || "")}" data-wa-id="${esc(a.id || "")}">${ICONS.wa}<span>Message</span></button>
                         </div>
                       ` : `
                         <label class="act-item">
@@ -2502,15 +2842,15 @@
                   ` : ""}
                   ${m.role === "assistant" ? `
                     <div class="msg-foot">
-                      ${m.retryPrompt ? `<button type="button" class="act-pill" data-retry-msg="${esc(m.id)}">Try again</button>` : ""}
-                      <button type="button" class="claude-chip" data-hand-msg="${esc(m.id)}">${ICONS.hand}<span>${m.suggestClaude ? "Recommended: Hand to Claude" : "Hand to Claude"}</span></button>
+                      ${m.retryPrompt ? `<button type="button" class="act-pill" data-retry-msg="${esc(m.id)}">Try live AI</button>` : ""}
+                      <button type="button" class="claude-chip" data-hand-msg="${esc(m.id)}">${ICONS.hand}<span>${sugAgy ? "Recommended: Send to Antigravity" : "Send to Antigravity"}</span></button>
                       <button type="button" class="wa-btn" data-friday-msg="${esc(m.id)}">${ICONS.wa}<span>Text Friday</span></button>
                     </div>
                   ` : ""}
                 </div>
               `;
             }).join("")}
-            ${state.aiBusy ? `<div class="msg ai"><div class="bubble" style="color:var(--mute)">Thinking through your list...</div></div>` : ""}
+            ${state.aiBusy ? `<div class="msg ai"><div class="bubble" style="color:var(--mute)">Friday is checking your list...</div></div>` : ""}
           </div>
         `}
       `;
@@ -2523,7 +2863,7 @@
           <button type="button" class="nav-item ${state.tab === "all" ? "active" : ""}" data-tab="all">${ICONS.all}<span>All</span>${overCount ? `<span class="nav-badge">${overCount > 99 ? "99+" : overCount}</span>` : ""}</button>
           <button type="button" class="nav-add" data-act="open-add" aria-label="Add task">${ICONS.plus}</button>
           <button type="button" class="nav-item ${state.tab === "people" ? "active" : ""}" data-tab="people">${ICONS.people}<span>People</span></button>
-          <button type="button" class="nav-item ${state.tab === "ai" ? "active" : ""}" data-tab="ai">${ICONS.ai}<span>AI</span></button>
+          <button type="button" class="nav-item ${state.tab === "ai" ? "active" : ""}" data-tab="ai">${ICONS.ai}<span>AI</span>${state.unreadAgy ? `<span class="nav-badge">${state.unreadAgy}</span>` : ""}</button>
         </div>
       `;
     }
@@ -2646,8 +2986,8 @@
 
                 <div style="display:flex;gap:7px;flex-wrap:wrap">
                   <button type="button" class="ghost-btn" style="flex:1;min-width:110px" data-friday-task="${esc(t.id)}">Text Friday</button>
-                  <button type="button" class="ghost-btn" style="flex:1;min-width:110px" data-hand-task="${esc(t.id)}">Hand to Claude</button>
-                  <button type="button" class="ghost-btn" style="flex:1;min-width:110px" data-copy-wa="${esc(t.id)}">Copy draft</button>
+                  <button type="button" class="ghost-btn" style="flex:1;min-width:125px" data-hand-task="${esc(t.id)}">Send to Antigravity</button>
+                  <button type="button" class="ghost-btn" style="flex:1;min-width:105px" data-copy-wa="${esc(t.id)}">Copy draft</button>
                 </div>
               </div>
             </div>
@@ -2890,48 +3230,59 @@
         return;
       }
 
-      // 5. Hand to Claude Sheet
-      if (state.modal === "claude") {
+      // 5. Send to Antigravity Sheet (<=5 min cloud watcher + Handover Sheet + Push alert)
+      if (state.modal === "antigravity") {
         root.innerHTML = `
           <div class="sheet-bg" data-act="close-modal">
             <div class="sheet-box">
               <div class="sheet-handle"></div>
               <div class="sheet-hdr">
-                <strong class="disp" style="font-size:18px">Hand to Claude</strong>
+                <strong class="disp" style="font-size:18px">Send to Antigravity</strong>
                 <button type="button" class="mini-icon-btn" data-act="close-modal">${ICONS.close}</button>
               </div>
-              <form id="claudeHandForm" class="sheet-body">
-                <p style="margin:0;font-size:13px;color:var(--mute)">Logs this into your Handover Sheet for Claude AND copies the prompt to your clipboard so you can open Claude right away.</p>
+              <form id="agyHandForm" class="sheet-body">
+                <p style="margin:0;font-size:13px;color:var(--mute)">Queues this for your 5-minute Antigravity cloud watcher, logs it in your Handover Sheet, drops the finished reply into your AI tab, and sends an iPhone push alert when ready.</p>
                 <div class="field">
-                  <label class="lbl-sm" for="clTaskIn">Short title</label>
-                  <input id="clTaskIn" required value="${esc(state.claudeDraft.task)}" placeholder="e.g. Draft email to HKUST EC on Forbes nomination" />
+                  <label class="lbl-sm" for="agyTaskIn">Short title</label>
+                  <input id="agyTaskIn" required value="${esc(state.agyDraft.task)}" placeholder="e.g. Draft follow-up email on InnoEX booth slot" />
                 </div>
                 <div class="field">
-                  <label class="lbl-sm" for="clCtxIn">What Claude should do</label>
-                  <textarea id="clCtxIn" rows="4" required placeholder="Details, links, or next step...">${esc(state.claudeDraft.context)}</textarea>
+                  <label class="lbl-sm" for="agyCtxIn">What Antigravity should do</label>
+                  <textarea id="agyCtxIn" rows="4" required placeholder="Details, tone, links, or next step...">${esc(state.agyDraft.context)}</textarea>
                 </div>
-                <button type="submit" class="primary-btn">Log to Handover Sheet & Copy Prompt</button>
-                <a class="ghost-btn" style="text-align:center;display:block" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">Open Claude ↗</a>
+                <button type="submit" class="primary-btn">Send to Antigravity (<=5 min reply)</button>
+                <button type="button" class="ghost-btn" data-act="copy-agy-brief">Copy brief for Mac chat</button>
               </form>
             </div>
           </div>
         `;
-        const cf = document.getElementById("claudeHandForm");
+        const cf = document.getElementById("agyHandForm");
         if (cf) cf.addEventListener("submit", e => {
           e.preventDefault();
-          const task = document.getElementById("clTaskIn").value.trim();
-          const context = document.getElementById("clCtxIn").value.trim();
+          const task = document.getElementById("agyTaskIn").value.trim();
+          const context = document.getElementById("agyCtxIn").value.trim();
+          const tid = state.agyDraft.taskId || "";
           if (!task) return;
-          addChange("handToClaude", { task, context, taskId: state.claudeDraft.taskId || "" });
-          copyText(`${state.claudeDraft.taskId ? `[${state.claudeDraft.taskId}] ` : ""}${task}\n\n${context}`, "Logged for Claude & copied");
           state.modal = null;
+          state.tab = "ai";
           render();
+          submitSendToAntigravity(task, context, tid);
         });
         return;
       }
 
-      // 6. Settings Sheet
+      // 6. Settings Sheet (with native iOS Home Screen Web Push controls)
       if (state.modal === "settings") {
+        const pushNote = state.pushStatus === "on"
+          ? "Active on this device · 48h Hard Deadlines + Antigravity replies"
+          : state.pushStatus === "need_homescreen"
+          ? "Open To-Do from your iPhone Home Screen icon to enable push alerts"
+          : state.pushStatus === "denied"
+          ? "Blocked in iOS Settings > Notifications > To-Do"
+          : state.pushStatus === "unsupported"
+          ? "Web Push requires an installed Home Screen PWA (iOS 16.4+)"
+          : "Get alerts for 48h Hard Deadlines and Send to Antigravity replies";
+
         root.innerHTML = `
           <div class="sheet-bg" data-act="close-modal">
             <div class="sheet-box">
@@ -2944,9 +3295,30 @@
                 <div class="card" style="padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px">
                   <div>
                     <strong style="font-size:14px;color:var(--ink)">${state.online ? "Online" : "Offline"} · ${esc(state.updatedAt)}</strong>
-                    <div style="font-size:12px;color:var(--mute)">${state.aiEnabled ? `Live AI active (${esc(state.aiProvider)})` : "AI key not set in Apps Script yet"}</div>
+                    <div style="font-size:12px;color:var(--mute)">${state.aiEnabled ? `Friday Live AI active (${esc(state.aiProvider)})` : "AI key not set in Apps Script yet"}</div>
                   </div>
                   <button type="button" class="pill-btn" data-act="sync" ${state.syncing ? "disabled" : ""}>${ICONS.sync}<span>${state.syncing ? "..." : "Sync"}</span></button>
+                </div>
+
+                <div>
+                  <span class="lbl-sm">iPhone Push Alerts</span>
+                  <div class="card" style="padding:12px 14px;display:grid;gap:10px">
+                    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px">
+                      <div>
+                        <strong style="font-size:14px;color:var(--ink);display:flex;align-items:center;gap:6px">${ICONS.bell}<span>${state.pushStatus === "on" ? "Push Notifications: ON" : "Push Notifications"}</span></strong>
+                        <div style="font-size:12px;color:var(--mute);margin-top:2px">${esc(pushNote)}</div>
+                      </div>
+                      ${state.pushStatus === "on"
+                        ? `<button type="button" class="act-pill" style="white-space:nowrap;flex:none" data-act="push-disable" ${state.pushBusy ? "disabled" : ""}>Turn off</button>`
+                        : (state.pushStatus === "off" || state.pushStatus === "checking")
+                        ? `<button type="button" class="act-pill on" style="white-space:nowrap;flex:none" data-act="push-enable" ${state.pushBusy ? "disabled" : ""}>${state.pushBusy ? "..." : "Turn on"}</button>`
+                        : ""}
+                    </div>
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                      <button type="button" class="act-pill ${state.quietHours !== false ? "on" : ""}" data-act="toggle-quiet-hours">Quiet 00:00-08:00 HKT: ${state.quietHours !== false ? "ON" : "OFF"}</button>
+                      ${state.pushStatus === "on" ? `<button type="button" class="act-pill" data-act="push-test" ${state.pushBusy ? "disabled" : ""}>Send test alert</button>` : ""}
+                    </div>
+                  </div>
                 </div>
 
                 <div>
@@ -3052,7 +3424,7 @@
           }
           state.modal = null;
           render();
-          openWhatsApp(text, digits);
+          openWhatsApp(text, digits, person);
         });
         return;
       }
@@ -3222,7 +3594,13 @@
 
     document.addEventListener("click", e => {
       const tb = e.target.closest("[data-tab]");
-      if (tb) { state.tab = tb.dataset.tab; window.scrollTo(0, 0); render(); return; }
+      if (tb) {
+        state.tab = tb.dataset.tab;
+        if (state.tab === "ai") state.unreadAgy = 0;
+        window.scrollTo(0, 0);
+        render();
+        return;
+      }
 
       const gh = e.target.closest("[data-goto-hard]");
       if (gh) { state.tab = "all"; state.area = "All"; state.lens = "hard"; state.openGroups.hard = true; window.scrollTo(0, 0); render(); return; }
@@ -3320,7 +3698,8 @@
         const decTask = rawTask ? decorate(rawTask) : null;
         state.waDraft.person = p;
         state.waDraft.phone = resolvePhone(p, decTask);
-        if (decTask) state.waDraft.text = /^friday$/i.test(p) ? buildFridayPrompt(decTask) : buildWhatsAppNudge(decTask, p);
+        if (decTask) state.waDraft.text = isFridayName(p) ? buildFridayPrompt(decTask) : buildWhatsAppNudge(decTask, p);
+        else state.waDraft.text = isFridayName(p) ? state.waDraft.text : stripExternalTaskIds(state.waDraft.text, p);
         render();
         return;
       }
@@ -3328,7 +3707,7 @@
       const waCt = e.target.closest("[data-wa-contact]");
       if (waCt) {
         const nm = waCt.dataset.waContact;
-        messageOnWhatsApp({ person: nm, text: /^friday$/i.test(nm) ? buildFridayPrompt(null, "") : `Hey ${nm.split(/\s+/)[0]}, ` });
+        messageOnWhatsApp({ person: nm, text: isFridayName(nm) ? buildFridayPrompt(null, "") : `Hey ${nm.split(/\s+/)[0]}, ` });
         return;
       }
 
@@ -3346,7 +3725,7 @@
       if (friMsg) {
         const m = state.chat.find(x => x.id === friMsg.dataset.fridayMsg);
         if (m) {
-          messageOnWhatsApp({ person: "Friday", text: buildFridayPrompt(null, m.claudePrompt || m.text) });
+          messageOnWhatsApp({ person: "Friday", text: buildFridayPrompt(null, m.antigravityPrompt || m.claudePrompt || m.text) });
         }
         return;
       }
@@ -3363,9 +3742,16 @@
         state.aiFocusTaskId = askAi.dataset.askAi;
         state.modal = null;
         state.tab = "ai";
+        state.unreadAgy = 0;
         render();
         const el = document.getElementById("aiInput");
         if (el) el.focus();
+        return;
+      }
+
+      const agyRun = e.target.closest("[data-agy-run]");
+      if (agyRun) {
+        runAntigravityJobNow(agyRun.dataset.agyRun);
         return;
       }
 
@@ -3374,12 +3760,12 @@
         const raw = state.tasks.find(x => x.id === hTask.dataset.handTask);
         if (raw) {
           const t = decorate(raw);
-          state.claudeDraft = {
+          state.agyDraft = {
             taskId: t.id,
             task: t.title.slice(0, 110),
-            context: `Task ${t.id} (${t.areaFull}, due ${t.due || "none"}, status ${t.status}).\nNotes: ${t.notes || "none"}\n\nNext step: `
+            context: `Task ${t.id} (${t.areaFull}, due ${t.due || "none"}, status ${t.status}).\nNotes: ${t.notes || "none"}\n\nWhat I need done: `
           };
-          state.modal = "claude";
+          state.modal = "antigravity";
           render();
         }
         return;
@@ -3399,12 +3785,13 @@
       if (hMsg) {
         const m = state.chat.find(x => x.id === hMsg.dataset.handMsg);
         if (m) {
-          state.claudeDraft = {
+          const promptTxt = m.antigravityPrompt || m.claudePrompt || "";
+          state.agyDraft = {
             taskId: "",
-            task: (m.claudePrompt || m.text).slice(0, 90),
-            context: `${m.claudePrompt || ""}\n\nContext from To-Do AI:\n${m.text}`.trim()
+            task: (promptTxt || m.text).slice(0, 90),
+            context: `${promptTxt}\n\nContext from Friday AI:\n${m.text}`.trim()
           };
-          state.modal = "claude";
+          state.modal = "antigravity";
           render();
         }
         return;
@@ -3459,14 +3846,30 @@
         else if (a === "open-add") { state.modal = "add"; render(); }
         else if (a === "open-checkin") { state.checkinMode = (new Date().getHours() >= 17) ? "evening" : "morning"; state.rollSelected = {}; state.modal = "checkin"; render(); }
         else if (a === "open-sweep") { state.sweepIdx = 0; state.modal = "sweep"; render(); }
-        else if (a === "open-settings") { state.modal = "settings"; render(); }
+        else if (a === "open-settings") { refreshPushState().then(() => render()); state.modal = "settings"; render(); }
         else if (a === "open-contacts") { state.modal = "contacts"; render(); }
         else if (a === "open-pair") { state.pairStatus = ""; state.modal = "pair"; render(); }
         else if (a === "open-problems") { state.modal = "problems"; render(); }
-        else if (a === "open-claude-hand") { state.claudeDraft = { taskId: "", task: "", context: state.aiInput || "" }; state.modal = "claude"; render(); }
+        else if (a === "open-agy-hand") { state.agyDraft = { taskId: "", task: "", context: state.aiInput || "" }; state.modal = "antigravity"; render(); }
+        else if (a === "copy-agy-brief") {
+          const tEl = document.getElementById("agyTaskIn");
+          const cEl = document.getElementById("agyCtxIn");
+          const tVal = tEl ? tEl.value.trim() : state.agyDraft.task;
+          const cVal = cEl ? cEl.value.trim() : state.agyDraft.context;
+          copyText(`${state.agyDraft.taskId ? `[${state.agyDraft.taskId}] ` : ""}${tVal}\n\n${cVal}`.trim(), "Brief copied for Mac chat");
+        }
+        else if (a === "push-enable") enablePushAlerts();
+        else if (a === "push-disable") disablePushAlerts();
+        else if (a === "push-test") sendTestPushAlert();
+        else if (a === "toggle-quiet-hours") {
+          state.quietHours = state.quietHours === false;
+          savePrefsLocalAndRemote();
+          showToast(state.quietHours ? "Quiet hours ON (00:00-08:00 HKT)" : "Quiet hours OFF", false);
+          render();
+        }
         else if (a === "text-friday") { messageOnWhatsApp({ person: "Friday", text: buildFridayPrompt(null, state.aiInput || "") }); }
         else if (a === "edit-wa-num") { if (state.waDraft.person) { state.waDraft.phone = state.contacts[state.waDraft.person] || ""; delete state.contacts[state.waDraft.person]; lsSet(STORE.CONTACTS, state.contacts); render(); } }
-        else if (a === "wa-fallback-picker") { const txt = state.waDraft.text; state.modal = null; render(); openWhatsApp(txt, ""); }
+        else if (a === "wa-fallback-picker") { const txt = state.waDraft.text; const per = state.waDraft.person; state.modal = null; render(); openWhatsApp(txt, "", per); }
         else if (a === "toggle-focus-today") { state.focusShowAllToday = !state.focusShowAllToday; render(); }
         else if (a === "toggle-detail-notes") { state.detailAllNotes = !state.detailAllNotes; render(); }
         else if (a === "start-edit-title") { state.editingTitle = true; render(); }
@@ -3489,6 +3892,7 @@
           state.wipeSure = false;
           state.auth = { apiUrl: "", apiToken: "" };
           state.queue = []; state.problems = []; state.doneLog = []; state.pinnedIds = []; state.chat = []; state.contacts = {};
+          state.antigravityJobs = []; state.agySeenIds = []; state.unreadAgy = 0;
           state.people = []; state.sheetUrl = ""; state.factSheetUrl = ""; state.handoverUrl = "";
           state.doneToday = 0; state.aiEnabled = false; state.authBad = false; state.syncErr = "";
           Object.values(STORE).forEach(k => { try { localStorage.removeItem(k); } catch (err) {} });
@@ -3541,13 +3945,16 @@
     }
     const typing = () => /INPUT|TEXTAREA/.test((document.activeElement || {}).tagName || "");
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { state.online = navigator.onLine !== false; flushAndSync(true); } });
-    setInterval(() => { if (!document.hidden && !state.authBad && !typing()) flushAndSync(true); }, 60000);
+    setInterval(() => {
+      if (!document.hidden && !state.authBad && !typing()) flushAndSync(true);
+    }, 30000);
 
     // Boot from cache instantly
     const savedPrefs = lsGet(STORE.PREFS, null);
     if (savedPrefs) {
       if (Array.isArray(savedPrefs.pinnedIds)) state.pinnedIds = savedPrefs.pinnedIds.slice(0, 3);
       if (savedPrefs.themePref) state.themePref = savedPrefs.themePref;
+      if (typeof savedPrefs.quietHours === "boolean") state.quietHours = savedPrefs.quietHours;
     }
     applyTheme();
     if (window.matchMedia) window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (state.themePref === "system") applyTheme(); });
@@ -3563,6 +3970,8 @@
       state.doneToday = cached.doneToday || 0;
       state.aiEnabled = Boolean(cached.aiEnabled);
       state.aiProvider = cached.aiProvider || "";
+      if (cached.vapidPublicKey) state.vapidPublicKey = cached.vapidPublicKey;
+      if (Array.isArray(cached.antigravityJobs)) state.antigravityJobs = cached.antigravityJobs;
       state.sheetUrl = cached.sheetUrl || "";
       state.factSheetUrl = cached.factSheetUrl || "";
       state.handoverUrl = cached.handoverUrl || "";
@@ -3573,6 +3982,19 @@
     }
     rebuild();
 
+    // Handle deep links from Web Push notifications (?tab=ai&job=... or ?tab=focus&task=T123)
+    try {
+      const params = new URLSearchParams(window.location.search || "");
+      const qTab = params.get("tab");
+      const qTask = params.get("task");
+      if (qTab && ["focus", "all", "people", "ai"].includes(qTab)) state.tab = qTab;
+      if (qTask) {
+        const hit = state.tasks.find(x => x.id.toUpperCase() === qTask.toUpperCase());
+        if (hit) { state.detailId = hit.id; state.modal = "detail"; }
+      }
+    } catch (e) {}
+
+    refreshPushState().then(() => safeBgRender());
     render();
     if (isPaired()) flushAndSync(true);
   })();
