@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="To-Do" />
-  <meta name="theme-color" id="themeColorMeta" content="#f3f6fb" />
+  <meta name="theme-color" id="themeColorMeta" content="#f8f9fc" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
@@ -27,118 +27,126 @@
       --syn-cobalt: #2C4286;
       --syn-powder: #C1D7EB;
       --syn-gold: #DAB26F;
-      --syn-green: #588c36;
-      --syn-red: #B83A4B;
+      --syn-green: #2F6F28;
+      --syn-red: #C03546;
 
-      --canvas-bg: radial-gradient(760px 380px at 50% -12%, #ffffff 0%, #f3f6fb 56%, #e9eff7 100%);
-      --page-bg: #f3f6fb;
-      --card-bg: rgba(255, 255, 255, 0.92);
+      --page-bg: #f8f9fc;
+      --card-bg: rgba(255, 255, 255, 0.94);
       --card-solid: #ffffff;
-      --card-border: rgba(3, 24, 68, 0.08);
-      --card-rim: inset 0 1px 0 rgba(255, 255, 255, 0.96);
-      --card-shadow: 0 1px 2px rgba(3, 24, 68, 0.04), 0 10px 26px -14px rgba(3, 24, 68, 0.12);
-      --row-hover: rgba(3, 24, 68, 0.03);
-      --row-line: rgba(3, 24, 68, 0.065);
-      --ink: #031844;
-      --ink-body: #161b24;
-      --mute: #51607d;
-      --subtle: #7c8ba8;
-      --track-bg: rgba(3, 24, 68, 0.055);
+      --card-border: rgba(15, 23, 42, 0.075);
+      --card-rim: inset 0 1px 0 rgba(255, 255, 255, 0.98);
+      --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 8px 20px -14px rgba(15, 23, 42, 0.09);
+      --row-hover: rgba(15, 23, 42, 0.025);
+      --row-line: rgba(15, 23, 42, 0.065);
+      --ink: #0f172a;
+      --ink-body: #182030;
+      --mute: #64748b;
+      --subtle: #94a3b8;
+      --track-bg: rgba(15, 23, 42, 0.05);
       --pill-active-bg: #ffffff;
-      --pill-active-ink: #031844;
-      --pill-active-shadow: 0 1px 3px rgba(3, 24, 68, 0.12);
+      --pill-active-ink: #0f172a;
+      --pill-active-shadow: 0 1px 3px rgba(15, 23, 42, 0.10);
       --accent: #2C4286;
-      --accent-soft: rgba(44, 66, 134, 0.10);
-      --accent-ring: rgba(44, 66, 134, 0.24);
-      --red: #B83A4B;
-      --red-soft: rgba(184, 58, 75, 0.11);
-      --green-ink: #38681d;
-      --green-soft: rgba(116, 170, 80, 0.15);
+      --accent-soft: rgba(44, 66, 134, 0.09);
+      --accent-ring: rgba(44, 66, 134, 0.22);
+      --red: #C03546;
+      --red-soft: rgba(192, 53, 70, 0.10);
+      --green-ink: #2F6F28;
+      --green-soft: rgba(47, 111, 40, 0.11);
       --blue-ink: #2C4286;
-      --blue-soft: rgba(193, 215, 235, 0.50);
-      --gold-soft: rgba(218, 178, 111, 0.20);
+      --blue-soft: rgba(44, 66, 134, 0.11);
+      --gold-soft: rgba(218, 178, 111, 0.18);
       --gold-ink: #845e1e;
-      --wait-bg: rgba(79, 95, 125, 0.10);
-      --bento-bg: linear-gradient(135deg, #031844 0%, #173068 100%);
-      --bento-border: rgba(193, 215, 235, 0.20);
-      --bento-ink: #F7F6F7;
-      --bento-sub: #C1D7EB;
-      --bento-gold: #DAB26F;
-      --bento-red: #ff8b98;
-      --nav-bg: rgba(255, 255, 255, 0.88);
-      --toast-bg: rgba(3, 24, 68, 0.94);
-      --toast-ink: #F7F6F7;
+      --wait-bg: rgba(100, 116, 139, 0.10);
+      --urgent-bg: #f1f5fd;
+      --urgent-border: rgba(44, 66, 134, 0.16);
+      --urgent-ink: #0f172a;
+      --urgent-sub: #475569;
+      --urgent-badge-bg: rgba(44, 66, 134, 0.11);
+      --urgent-badge-ink: #2C4286;
+      --bento-bg: linear-gradient(135deg, #031844 0%, #2C4286 100%);
+      --nav-bg: rgba(255, 255, 255, 0.90);
+      --nav-safe: max(10px, calc(env(safe-area-inset-bottom) - 10px));
+      --nav-h: calc(56px + var(--nav-safe));
+      --toast-bg: rgba(15, 23, 42, 0.94);
+      --toast-ink: #f8fafc;
       --toast-accent: #DAB26F;
-      --modal-backdrop: rgba(3, 24, 68, 0.45);
+      --modal-backdrop: rgba(15, 23, 42, 0.42);
       --ck-bg: #ffffff;
-      --ck-border: rgba(3, 24, 68, 0.24);
-      --dot-1: #6ca148;
+      --ck-border: rgba(15, 23, 42, 0.24);
+      --dot-1: #5a9644;
       --dot-2: #2C4286;
       --dot-3: #c48828;
       --dot-4: #8c59b8;
     }
 
     :root[data-theme="dark"] {
-      --canvas-bg: radial-gradient(760px 380px at 50% -12%, #0e2352 0%, #050c1c 68%);
-      --page-bg: #050c1c;
-      --card-bg: rgba(13, 25, 51, 0.88);
-      --card-solid: #0d1a35;
-      --card-border: rgba(193, 215, 235, 0.12);
-      --card-rim: inset 0 1px 0 rgba(193, 215, 235, 0.08);
-      --card-shadow: 0 2px 4px rgba(0, 0, 0, 0.4), 0 16px 34px -14px rgba(0, 0, 0, 0.65);
-      --row-hover: rgba(193, 215, 235, 0.05);
-      --row-line: rgba(193, 215, 235, 0.09);
-      --ink: #F7F6F7;
-      --ink-body: #eef3f9;
-      --mute: #9cb4d1;
-      --subtle: #6e86a6;
-      --track-bg: rgba(193, 215, 235, 0.09);
-      --pill-active-bg: rgba(44, 66, 134, 0.82);
-      --pill-active-ink: #F7F6F7;
-      --pill-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-      --accent: #C1D7EB;
-      --accent-soft: rgba(193, 215, 235, 0.13);
-      --accent-ring: rgba(193, 215, 235, 0.30);
-      --red: #ff8b98;
-      --red-soft: rgba(255, 139, 152, 0.16);
-      --green-ink: #9cd477;
-      --green-soft: rgba(116, 170, 80, 0.18);
-      --blue-ink: #C1D7EB;
-      --blue-soft: rgba(89, 105, 172, 0.28);
-      --gold-soft: rgba(218, 178, 111, 0.18);
-      --gold-ink: #DAB26F;
-      --wait-bg: rgba(156, 180, 209, 0.14);
-      --bento-bg: linear-gradient(135deg, #07193f 0%, #14306e 100%);
-      --bento-border: rgba(193, 215, 235, 0.18);
-      --nav-bg: rgba(9, 18, 39, 0.90);
+      --page-bg: #090d16;
+      --card-bg: rgba(255, 255, 255, 0.055);
+      --card-solid: #111726;
+      --card-border: rgba(255, 255, 255, 0.09);
+      --card-rim: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      --card-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 14px 30px -14px rgba(0, 0, 0, 0.6);
+      --row-hover: rgba(255, 255, 255, 0.04);
+      --row-line: rgba(255, 255, 255, 0.08);
+      --ink: #f5f7fb;
+      --ink-body: #e7edf7;
+      --mute: #8d9bb5;
+      --subtle: #60708e;
+      --track-bg: rgba(255, 255, 255, 0.07);
+      --pill-active-bg: rgba(107, 155, 255, 0.22);
+      --pill-active-ink: #f5f7fb;
+      --pill-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+      --accent: #6b9bff;
+      --accent-soft: rgba(107, 155, 255, 0.14);
+      --accent-ring: rgba(107, 155, 255, 0.30);
+      --red: #ff7b89;
+      --red-soft: rgba(255, 123, 137, 0.16);
+      --green-ink: #88c964;
+      --green-soft: rgba(136, 201, 100, 0.16);
+      --blue-ink: #93b7ff;
+      --blue-soft: rgba(107, 155, 255, 0.18);
+      --gold-soft: rgba(218, 178, 111, 0.16);
+      --gold-ink: #f0c97e;
+      --wait-bg: rgba(141, 155, 181, 0.14);
+      --urgent-bg: rgba(44, 66, 134, 0.36);
+      --urgent-border: rgba(130, 165, 255, 0.26);
+      --urgent-ink: #f5f7fb;
+      --urgent-sub: #b5c6e4;
+      --urgent-badge-bg: rgba(218, 178, 111, 0.22);
+      --urgent-badge-ink: #f0c97e;
+      --bento-bg: linear-gradient(135deg, #2C4286 0%, #4d78d6 100%);
+      --nav-bg: rgba(13, 18, 30, 0.90);
       --toast-bg: rgba(244, 247, 251, 0.95);
-      --toast-ink: #031844;
+      --toast-ink: #090d16;
       --toast-accent: #2C4286;
       --modal-backdrop: rgba(2, 6, 16, 0.72);
-      --ck-bg: rgba(255, 255, 255, 0.04);
-      --ck-border: rgba(193, 215, 235, 0.32);
+      --ck-bg: rgba(255, 255, 255, 0.03);
+      --ck-border: rgba(255, 255, 255, 0.26);
       --dot-1: #83c25b;
-      --dot-2: #7ba3f5;
-      --dot-3: #DAB26F;
+      --dot-2: #6b9bff;
+      --dot-3: #f0c97e;
       --dot-4: #c88ce6;
     }
 
     * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
     [hidden] { display: none !important; }
-    html, body { min-height: 100%; margin: 0; padding: 0; }
+    html { min-height: 100%; background: var(--page-bg); margin: 0; padding: 0; }
     body {
+      min-height: 100dvh;
+      margin: 0;
+      padding: 0;
       background: var(--page-bg);
-      background-image: var(--canvas-bg);
-      background-attachment: fixed;
       color: var(--ink-body);
       font: 400 15px/1.45 var(--font-body);
       -webkit-font-smoothing: antialiased;
-      overflow-x: clip;
     }
     button, input, textarea, select { font: inherit; color: inherit; }
     button { cursor: pointer; }
     a { color: var(--accent); text-decoration: none; }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinning svg { animation: spin 0.85s linear infinite; }
 
     .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
     .disp { font-family: var(--font-display); letter-spacing: -0.025em; line-height: 1.08; }
@@ -146,19 +154,20 @@
     main {
       max-width: 680px;
       margin: 0 auto;
-      padding: calc(14px + env(safe-area-inset-top)) 14px calc(116px + env(safe-area-inset-bottom));
+      padding: calc(14px + env(safe-area-inset-top)) 14px calc(var(--nav-h) + 28px);
+      overflow-x: clip;
     }
     body.tab-ai main {
-      padding-bottom: calc(168px + env(safe-area-inset-bottom));
+      padding-bottom: calc(var(--nav-h) + 92px);
     }
 
     .card {
       background: var(--card-bg);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       border: 1px solid var(--card-border);
       box-shadow: var(--card-rim), var(--card-shadow);
-      border-radius: 18px;
+      border-radius: 14px;
       overflow: hidden;
     }
 
@@ -278,30 +287,29 @@
     .urgent-card {
       flex: 0 0 min(82%, 310px);
       scroll-snap-align: start;
-      background: var(--bento-bg);
-      color: var(--bento-ink);
-      border: 1px solid var(--bento-border);
-      border-radius: 16px;
+      background: var(--urgent-bg);
+      color: var(--urgent-ink);
+      border: 1px solid var(--urgent-border);
+      border-radius: 14px;
       padding: 12px 14px;
       text-align: left;
       display: flex;
       flex-direction: column;
       gap: 6px;
-      box-shadow: var(--card-shadow);
     }
     .urgent-card.single { flex: 1 0 100%; }
     .urgent-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .urgent-meta { font-family: var(--font-mono); font-size: 11px; color: var(--bento-sub); }
+    .urgent-meta { font-family: var(--font-mono); font-size: 11px; color: var(--urgent-sub); }
     .urgent-badge {
       font-family: var(--font-mono);
       font-size: 11px;
       font-weight: 600;
       padding: 2px 8px;
       border-radius: 999px;
-      background: rgba(218, 178, 111, 0.22);
-      color: var(--bento-gold);
+      background: var(--urgent-badge-bg);
+      color: var(--urgent-badge-ink);
     }
-    .urgent-badge.past { background: rgba(255, 139, 152, 0.22); color: var(--bento-red); }
+    .urgent-badge.past { background: var(--red-soft); color: var(--red); }
     .urgent-title {
       font-size: 14px;
       font-weight: 600;
@@ -734,15 +742,15 @@
       font-weight: 600;
     }
 
-    /* AI Composer pinned above bottom nav */
+    /* AI Composer pinned snugly above bottom nav */
     .ai-composer-wrap {
       position: fixed;
       left: 0;
       right: 0;
-      bottom: calc(64px + env(safe-area-inset-bottom));
+      bottom: var(--nav-h);
       z-index: 45;
-      padding: 8px 12px 10px;
-      background: linear-gradient(to top, var(--page-bg) 72%, rgba(0, 0, 0, 0));
+      padding: 6px 12px 8px;
+      background: linear-gradient(to top, var(--page-bg) 78%, rgba(0, 0, 0, 0));
     }
     .ai-composer-inner {
       max-width: 652px;
@@ -800,7 +808,7 @@
     .send-btn { background: var(--ink); color: var(--card-solid); }
     .send-btn:disabled { opacity: 0.4; }
 
-    /* Bottom Navigation Bar */
+    /* Bottom Navigation Bar (flush to bottom on iPhone 17 Pro) */
     .bottom-nav {
       position: fixed;
       left: 0;
@@ -811,7 +819,8 @@
       backdrop-filter: blur(18px);
       -webkit-backdrop-filter: blur(18px);
       border-top: 1px solid var(--card-border);
-      padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+      padding: 6px 8px var(--nav-safe);
+      min-height: var(--nav-h);
     }
     .nav-grid {
       max-width: 520px;
@@ -1121,7 +1130,8 @@
       send: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`,
       sync: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>`,
       copy: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
-      hand: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M7 7h10v10"/></svg>`
+      hand: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M7 7h10v10"/></svg>`,
+      edit: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`
     };
 
     const DEMO_TASKS = [
@@ -1176,6 +1186,7 @@
       modal: null,
       detailId: null,
       detailAllNotes: false,
+      editingTitle: false,
       pairStatus: "",
       pairReveal: false,
       wipeSure: false,
@@ -1206,7 +1217,7 @@
       const eff = state.themePref === "system" ? (sysDark ? "dark" : "light") : state.themePref;
       document.documentElement.dataset.theme = eff;
       const meta = document.getElementById("themeColorMeta");
-      if (meta) meta.setAttribute("content", eff === "dark" ? "#050c1c" : "#f3f6fb");
+      if (meta) meta.setAttribute("content", eff === "dark" ? "#090d16" : "#f8f9fc");
     }
 
     function saveCache() {
@@ -1259,6 +1270,7 @@
       if (!t) return;
       if (op.action === "tick") t.status = "Done";
       if (op.action === "update") {
+        if (p.patch.task !== undefined && p.patch.task.trim()) t.task = p.patch.task.trim();
         if (p.patch.due !== undefined) t.due = p.patch.due;
         if (p.patch.status !== undefined) t.status = p.patch.status;
         if (p.patch.prependNote) {
@@ -1366,6 +1378,7 @@
         saveCache();
         if (bad) showToast(`${bad} change${bad === 1 ? "" : "s"} need${bad === 1 ? "s" : ""} your decision`, false);
         else if (synced && !quiet) showToast(`Synced ${synced} change${synced === 1 ? "" : "s"}`, false);
+        else if (!quiet) showToast(`Synced · ${d.tasks.length} open`, false);
       } catch (e) {
         failed = true;
         state.authBad = e.code === "unauthorized";
@@ -1396,6 +1409,7 @@
       if (op.action === "handToClaude") return `Hand to Claude: ${p.task}`;
       if (op.action === "tick") return `Mark done: ${name}`;
       if (op.action === "undo") return `Undo done: ${name}`;
+      if (patch.task !== undefined) return `Rename "${name}"`;
       if (patch.due !== undefined) return `Move "${name}" to ${patch.due}`;
       if (patch.status !== undefined) return `Set "${name}" to ${patch.status}`;
       if (patch.prependNote) return `Note on "${name}": ${patch.prependNote}`;
@@ -1600,6 +1614,7 @@
       const t = state.tasks.find(x => x.id === id);
       if (!t) return;
       const base = {};
+      if (patch.task !== undefined) base.task = t.task || "";
       if (patch.due !== undefined) base.due = t.due || "";
       if (patch.status !== undefined) base.status = t.status || "Not started";
       addChange("update", { id, title: t.task, patch, base }, deferSync);
@@ -1851,6 +1866,7 @@
           count++;
         } else if (a.type === "update" && a.id) {
           const patch = {};
+          if (a.task !== undefined && a.task !== "") patch.task = a.task;
           if (a.due !== undefined && a.due !== "") patch.due = a.due;
           if (a.status !== undefined && a.status !== "") patch.status = a.status;
           if (a.prependNote) patch.prependNote = a.prependNote;
@@ -1971,6 +1987,7 @@
           </div>
           <div class="topbar-actions">
             <button type="button" class="pill-btn" data-act="open-checkin">${isEve ? ICONS.moon : ICONS.sun}<span>${isEve ? "Evening" : "Check-in"}</span></button>
+            <button type="button" class="pill-btn icon-only ${state.syncing ? "spinning" : ""}" data-act="sync" ${state.syncing ? "disabled" : ""} aria-label="Refresh">${ICONS.sync}</button>
             <button type="button" class="pill-btn icon-only" data-act="open-settings" aria-label="Settings">${ICONS.gear}</button>
           </div>
         </header>
@@ -2066,6 +2083,7 @@
             <div class="title-row"><h1 class="disp">All Tasks</h1></div>
           </div>
           <div class="topbar-actions">
+            <button type="button" class="pill-btn icon-only ${state.syncing ? "spinning" : ""}" data-act="sync" ${state.syncing ? "disabled" : ""} aria-label="Refresh">${ICONS.sync}</button>
             <button type="button" class="pill-btn icon-only" data-act="open-settings" aria-label="Settings">${ICONS.gear}</button>
           </div>
         </header>
@@ -2144,6 +2162,7 @@
             <div class="title-row"><h1 class="disp">People</h1></div>
           </div>
           <div class="topbar-actions">
+            <button type="button" class="pill-btn icon-only ${state.syncing ? "spinning" : ""}" data-act="sync" ${state.syncing ? "disabled" : ""} aria-label="Refresh">${ICONS.sync}</button>
             <button type="button" class="pill-btn icon-only" data-act="open-settings" aria-label="Settings">${ICONS.gear}</button>
           </div>
         </header>
@@ -2208,7 +2227,8 @@
             <div class="title-row"><h1 class="disp">AI Chat</h1></div>
           </div>
           <div class="topbar-actions">
-            <button type="button" class="pill-btn" data-act="open-claude-hand">${ICONS.hand}<span>Hand to Claude</span></button>
+            <button type="button" class="pill-btn" data-act="open-claude-hand">${ICONS.hand}<span>Claude</span></button>
+            <button type="button" class="pill-btn icon-only ${state.syncing ? "spinning" : ""}" data-act="sync" ${state.syncing ? "disabled" : ""} aria-label="Refresh">${ICONS.sync}</button>
             ${state.chat.length ? `<button type="button" class="pill-btn" data-act="clear-chat">Clear</button>` : ""}
           </div>
         </header>
@@ -2339,7 +2359,20 @@
               </div>
               <div class="sheet-body">
                 <div>
-                  <div style="font-size:17px;font-weight:700;color:var(--ink);line-height:1.35">${t.isHard ? `<span class="hd-tag">Hard</span>` : ""}${esc(t.title)}</div>
+                  ${state.editingTitle ? `
+                    <form id="editTitleForm" style="display:grid;gap:7px">
+                      <textarea id="editTitleIn" rows="3" style="width:100%;border:1px solid var(--accent);background:var(--card-solid);border-radius:11px;padding:9px 11px;font-size:15px;line-height:1.35;outline:none;resize:none">${esc(t.task)}</textarea>
+                      <div style="display:flex;gap:7px">
+                        <button type="submit" class="act-pill on" style="flex:1;padding:8px">Save title</button>
+                        <button type="button" class="act-pill" data-act="cancel-edit-title">Cancel</button>
+                      </div>
+                    </form>
+                  ` : `
+                    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
+                      <div style="font-size:17px;font-weight:700;color:var(--ink);line-height:1.35">${t.isHard ? `<span class="hd-tag">Hard</span>` : ""}${esc(t.title)}</div>
+                      <button type="button" class="mini-icon-btn" style="flex:none;background:var(--track-bg)" data-act="start-edit-title" aria-label="Edit title">${ICONS.edit}</button>
+                    </div>
+                  `}
                   <div class="mono" style="font-size:12px;color:var(--mute);margin-top:5px">Due: ${esc(t.due || "No date")} · ${esc(t.status)}</div>
                 </div>
 
@@ -2391,6 +2424,18 @@
             </div>
           </div>
         `;
+        const ef = document.getElementById("editTitleForm");
+        if (ef) {
+          const ei = document.getElementById("editTitleIn");
+          if (ei) { ei.focus(); ei.setSelectionRange(ei.value.length, ei.value.length); }
+          ef.addEventListener("submit", e => {
+            e.preventDefault();
+            const v = ei.value.trim();
+            state.editingTitle = false;
+            if (v && v !== t.task) updateTask(t.id, { task: v }, `Title updated on ${t.id}`);
+            else render();
+          });
+        }
         const nf = document.getElementById("detailNoteForm");
         if (nf) nf.addEventListener("submit", e => {
           e.preventDefault();
@@ -2828,7 +2873,7 @@
       if (pn) { togglePin(pn.dataset.pin); return; }
 
       const dt = e.target.closest("[data-detail]");
-      if (dt) { state.detailId = dt.dataset.detail; state.detailAllNotes = false; state.modal = "detail"; render(); return; }
+      if (dt) { state.detailId = dt.dataset.detail; state.detailAllNotes = false; state.editingTitle = false; state.modal = "detail"; render(); return; }
 
       const gr = e.target.closest("[data-grp]");
       if (gr) { state.openGroups[gr.dataset.grp] = !state.openGroups[gr.dataset.grp]; render(); return; }
@@ -2990,6 +3035,8 @@
         else if (a === "open-claude-hand") { state.claudeDraft = { taskId: "", task: "", context: state.aiInput || "" }; state.modal = "claude"; render(); }
         else if (a === "toggle-focus-today") { state.focusShowAllToday = !state.focusShowAllToday; render(); }
         else if (a === "toggle-detail-notes") { state.detailAllNotes = !state.detailAllNotes; render(); }
+        else if (a === "start-edit-title") { state.editingTitle = true; render(); }
+        else if (a === "cancel-edit-title") { state.editingTitle = false; render(); }
         else if (a === "toggle-qa-hard") { state.qaHard = !state.qaHard; render(); }
         else if (a === "qa-to-ai") { const txt = state.qaText; state.qaText = ""; state.modal = null; state.tab = "ai"; state.aiInput = txt; render(); const el = document.getElementById("aiInput"); if (el) el.focus(); }
         else if (a === "voice-ai") toggleVoiceInput("ai");
@@ -3048,6 +3095,16 @@
 
     window.addEventListener("online", () => { state.online = true; render(); flushAndSync(false); });
     window.addEventListener("offline", () => { state.online = false; render(); });
+    if (window.visualViewport) {
+      const syncKb = () => {
+        const vv = window.visualViewport;
+        const kb = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+        const cw = document.querySelector(".ai-composer-wrap");
+        if (cw) cw.style.bottom = kb > 80 ? kb + "px" : "";
+      };
+      window.visualViewport.addEventListener("resize", syncKb);
+      window.visualViewport.addEventListener("scroll", syncKb);
+    }
     const typing = () => /INPUT|TEXTAREA/.test((document.activeElement || {}).tagName || "");
     document.addEventListener("visibilitychange", () => { if (!document.hidden) { state.online = navigator.onLine !== false; flushAndSync(true); } });
     setInterval(() => { if (!document.hidden && !state.authBad && !typing()) flushAndSync(true); }, 60000);
