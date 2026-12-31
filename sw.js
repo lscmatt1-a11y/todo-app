@@ -1,4 +1,4 @@
-const CACHE_NAME = 'todo-app-v6';
+const CACHE_NAME = 'todo-app-v7';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -50,8 +50,22 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Same-origin app shell: Cache-First with silent background refresh
+  // Same-origin HTML navigation: Network-First so app updates apply immediately, fallback to cache offline
   if (url.origin === self.location.origin) {
+    const isHtml = req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('.html');
+    if (isHtml) {
+      event.respondWith(
+        caches.open(CACHE_NAME).then(cache =>
+          fetch(req, { cache: 'no-cache' }).then(res => {
+            if (res && res.ok) cache.put(req, res.clone());
+            return res;
+          }).catch(() => cache.match(req).then(c => c || cache.match('./index.html')))
+        )
+      );
+      return;
+    }
+
+    // Icons & manifest: Cache-First with background refresh
     event.respondWith(
       caches.open(CACHE_NAME).then(cache =>
         cache.match(req).then(cached => {
